@@ -6,6 +6,8 @@ use Carbon\CarbonImmutable;
 
 final readonly class TradeEvent
 {
+    public const int MAX_COMMENT_BYTES = 4096;
+
     public const string OPENED = 'position.opened';
 
     public const string CLOSED = 'position.closed';

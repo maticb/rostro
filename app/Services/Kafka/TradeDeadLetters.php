@@ -2,7 +2,7 @@
 
 namespace App\Services\Kafka;
 
-use App\Services\Trades\TradeEvent;
+use App\Services\Trades\TradeEventValidator;
 use Illuminate\Support\Facades\DB;
 use RdKafka\Exception as KafkaException;
 use RdKafka\Message;
@@ -10,15 +10,7 @@ use RuntimeException;
 
 final readonly class TradeDeadLetters
 {
-    // Reserve room for record framing and the generated headers.
-    private const int MAX_CONTENT_BYTES = KafkaPublisher::MAX_BYTES - 4096;
-
     public function __construct(private KafkaPublisher $publisher) {}
-
-    public function oversized(?string $key, ?string $value): bool
-    {
-        return strlen($key ?? '') + strlen($value ?? '') > self::MAX_CONTENT_BYTES;
-    }
 
     public function reject(Message $message, string $reason, int $attempts): string
     {
@@ -28,7 +20,7 @@ final readonly class TradeDeadLetters
     }
 
     /** @param  list<int>  $partitions */
-    public function drain(array $partitions, ?TradeEvent $open = null): void
+    public function drain(array $partitions): void
     {
         // The group assigns each source partition to one worker. Limit delivery time between polls.
         $pending = DB::table('pending_events')
@@ -39,10 +31,6 @@ final readonly class TradeDeadLetters
             ->selectRaw("event_id, payload, payload->>'login' AS login, source_partition, source_offset, rejection_reason")
             ->orderBy('source_offset')
             ->limit(4);
-        if ($open !== null) {
-            $pending->where('position_id', $open->positionId)
-                ->whereRaw("payload->>'login' = ?", [(string) $open->login]);
-        }
 
         foreach ($pending->get() as $close) {
             $this->publish($close->login, $close->payload, $close->source_partition, $close->source_offset, $close->rejection_reason, 1);
@@ -61,7 +49,7 @@ final readonly class TradeDeadLetters
             'attempts' => (string) $attempts,
         ];
 
-        if (! $this->oversized($key, $value)) {
+        if (! TradeEventValidator::oversized($key, $value)) {
             try {
                 $this->publisher->publish($topic, $key, $value, $headers);
 

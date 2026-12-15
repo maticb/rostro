@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Services\Kafka\KafkaPublisher;
 use App\Services\Kafka\TradeMessageHandler;
+use App\Services\Trades\TradeEventProcessor;
+use App\Services\Trades\TradeEventResult;
+use App\Services\Trades\TradeEventValidator;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
@@ -78,8 +81,51 @@ class TradeMessageHandlerTest extends TradingTestCase
 
     public static function oversizedRecords(): iterable
     {
+        yield 'combined size just over the parser budget' => [7, 65530];
         yield 'oversized value' => [7, 3 * 1024 * 1024];
         yield 'combined size with large key' => [1024 * 1024, 1024 * 1024];
+    }
+
+    public function test_a_wide_json_record_is_rejected_before_decode_and_the_next_offset_can_advance(): void
+    {
+        // A wide array expands in memory even at a shallow JSON depth.
+        $bad = $this->record('['.str_repeat('[],', 30000).'[]]', 1);
+        $credit = $this->record(TradeEvents::adjustment('0.01'), 2);
+        $consumer = $this->mock(KafkaConsumer::class);
+        $consumer->shouldReceive('subscribe')->once();
+        $consumer->shouldReceive('consume')->twice()->andReturn($bad, $credit);
+        $consumer->shouldReceive('getAssignment')->andReturn([]);
+        $this->publisher->shouldReceive('publish')->once()->globally()->ordered()
+            ->withArgs(fn ($topic, $key, $value, $headers) => $topic === 'mt5.trade-events.dlq'
+                && $key === '3:1' && ($headers['diagnostic'] ?? null) === 'oversized'
+                && $headers['attempts'] === '1' && strlen($value) < 1024);
+        $consumer->shouldReceive('commit')->once()->with($bad)->globally()->ordered();
+        $consumer->shouldReceive('commit')->once()->with($credit)->globally()->ordered()
+            ->andThrow(new RuntimeException('End of test'));
+        $consumer->shouldReceive('close')->once();
+
+        $this->artisan('trades:consume')->assertFailed();
+        $this->assertSame('10000.01000000', $this->primary->refresh()->balance);
+        Sleep::assertNeverSlept();
+    }
+
+    public function test_the_appendix_a1_open_applies_once_on_seeded_accounts(): void
+    {
+        $sample = $this->record([
+            'event_id' => '8f14e45f-ceea-4f7a-9d1b-2a6c5e0b1a11',
+            'event_type' => 'position.opened', 'occurred_at' => '2026-11-30T09:15:02.123Z',
+            'login' => 5012345, 'position_id' => 99887766, 'symbol' => 'EURUSD', 'side' => 'buy',
+            'volume' => '1.50', 'price' => '1.08432', 'profit' => '0.00', 'currency' => 'USD',
+            'comment' => 'optional free text from the trading terminal',
+        ]);
+        $this->publisher->shouldNotReceive('publish');
+
+        $this->assertSame('Applied', $this->handler->handle($sample));
+        $this->seed();
+        $this->assertSame('Duplicate', $this->handler->handle($sample));
+        $this->assertSame(1, $this->primary->positions()->where('position_id', 99887766)->count());
+        $this->assertDatabaseCount('processed_events', 1);
+        $this->assertDatabaseCount('ledger_entries', 3);
     }
 
     #[DataProvider('oversizedRecords')]
@@ -121,6 +167,23 @@ class TradeMessageHandlerTest extends TradingTestCase
 
         $this->expectExceptionMessage('Diagnostic delivery failed');
         $this->handler->handle($message);
+    }
+
+    public function test_a_rejected_legacy_replay_does_not_cancel_or_repost_the_accepted_close(): void
+    {
+        $close = array_replace(TradeEvents::close(), ['comment' => str_repeat('x', 4097)]);
+        $record = $this->record($close, 17);
+        // Model a receipt saved under the old limits before its Kafka offset was committed.
+        $accepted = app(TradeEventValidator::class)->parseStoredClose($record->key, $record->payload);
+        $this->assertSame(TradeEventResult::Deferred, app(TradeEventProcessor::class)->apply($accepted, 3, 17));
+
+        $this->expectRejection($record, 'Comment exceeds the size limit', 1);
+        $this->assertSame('DeadLettered', $this->handler->handle($record));
+        $this->assertDatabaseHas('pending_events', ['event_id' => $close['event_id']]);
+        $this->assertSame('Applied', $this->handler->handle($this->record(TradeEvents::open(), 18)));
+        $this->assertDatabaseCount('pending_events', 0);
+        $this->assertSame(1, $this->primary->ledgerEntries()->where('event_id', $close['event_id'])->count());
+        $this->assertSame('9987.65999999', $this->primary->refresh()->balance);
     }
 
     public function test_transient_failure_retries_the_entire_transaction_and_recovers(): void
@@ -165,15 +228,16 @@ class TradeMessageHandlerTest extends TradingTestCase
         $this->handler->handle($record);
     }
 
-    public function test_replay_of_open_retries_unsent_late_rejection_with_original_coordinates(): void
+    public function test_recovery_retries_unsent_late_rejection_with_original_coordinates(): void
     {
         $close = array_replace(TradeEvents::close(), ['side' => 'sell']);
         $early = $this->record($close, 17);
         $open = $this->record(TradeEvents::open(), 21);
         $this->assertSame('Deferred', $this->handler->handle($early));
+        $this->assertSame('Applied', $this->handler->handle($open));
         $this->publisher->shouldReceive('publish')->once()->ordered()->andThrow(new RuntimeException('DLQ unavailable'));
         try {
-            $this->handler->handle($open);
+            $this->handler->recoverRejectedCloses([3]);
             $this->fail('A failed delivery must stop the worker');
         } catch (RuntimeException $error) {
             $this->assertSame('DLQ unavailable', $error->getMessage());
@@ -194,6 +258,8 @@ class TradeMessageHandlerTest extends TradingTestCase
             },
         );
         $this->assertSame('Duplicate', $this->handler->handle($open));
+        $this->assertNull(DB::table('pending_events')->sole()->dead_lettered_at);
+        $this->handler->recoverRejectedCloses([3]);
         $this->assertNotNull(DB::table('pending_events')->sole()->dead_lettered_at);
         $this->assertSame('Duplicate', $this->handler->handle($open));
         $this->assertSame('10000.00000000', $this->primary->refresh()->balance);
@@ -214,31 +280,22 @@ class TradeMessageHandlerTest extends TradingTestCase
         Sleep::assertNeverSlept();
     }
 
-    public function test_idle_worker_recovers_a_rejected_close_even_after_open_replay_exhausts_retries(): void
+    public function test_worker_commits_the_open_before_trying_to_deliver_a_durable_rejection(): void
     {
         $close = array_replace(TradeEvents::close(), ['side' => 'sell']);
         $open = $this->record(TradeEvents::open(), 6);
         $this->assertSame('Deferred', $this->handler->handle($this->record($close, 5)));
-        $this->publisher->shouldReceive('publish')->once()->ordered()->andThrow(new RuntimeException('DLQ unavailable'));
-        try {
-            $this->handler->handle($open);
-            $this->fail('Expected failure after the open committed');
-        } catch (RuntimeException $error) {
-            $this->assertSame('DLQ unavailable', $error->getMessage());
-        }
+        $consumer = $this->mock(KafkaConsumer::class);
+        $consumer->shouldReceive('subscribe')->once();
+        $consumer->shouldReceive('consume')->once()->andReturn($open);
+        $consumer->shouldReceive('getAssignment')->andReturn([new TopicPartition('mt5.trade-events', 3)]);
+        $consumer->shouldReceive('commit')->once()->with($open)->globally()->ordered();
+        $this->publisher->shouldReceive('publish')->once()->globally()->ordered()
+            ->andThrow(new RuntimeException('DLQ unavailable'));
+        $consumer->shouldReceive('close')->once();
 
-        DB::unprepared(<<<'SQL'
-            CREATE FUNCTION pg_temp.block_replay() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                RAISE EXCEPTION 'transient failure' USING ERRCODE = '55P03';
-            END;
-            $$;
-            CREATE TRIGGER block_replay BEFORE INSERT ON processed_events
-                FOR EACH ROW EXECUTE FUNCTION pg_temp.block_replay();
-            SQL);
-        $this->expectRejection($open, 'Database contention or timeout (55P03)', 5);
-        $this->assertSame('DeadLettered', $this->handler->handle($open));
-        DB::statement('DROP TRIGGER block_replay ON processed_events');
+        $this->artisan('trades:consume')->assertFailed();
+        $this->assertDatabaseHas('processed_events', ['event_id' => json_decode($open->payload)->event_id]);
         $this->assertNull(DB::table('pending_events')->sole()->dead_lettered_at);
 
         $this->publisher->shouldReceive('publish')->once()->withArgs(
@@ -264,6 +321,29 @@ class TradeMessageHandlerTest extends TradingTestCase
         $this->assertSame(1, $this->primary->ledgerEntries()->count());
     }
 
+    public function test_a_recovery_query_timeout_does_not_block_the_next_trade(): void
+    {
+        $close = array_replace(TradeEvents::close(), ['side' => 'sell']);
+        $this->assertSame('Deferred', $this->handler->handle($this->record($close, 5)));
+        $timeout = true;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$timeout) {
+            if ($timeout && str_contains($sql, 'from "pending_events"') && str_contains($sql, '"dead_lettered_at" is null')) {
+                $timeout = false;
+                throw new \PDOException('recovery timeout', 57014);
+            }
+        });
+
+        $this->assertSame('Applied', $this->handler->handle($this->record(TradeEvents::open(), 6)));
+        $this->handler->recoverRejectedCloses([3]);
+        $this->assertFalse($timeout);
+        $this->assertNull(DB::table('pending_events')->sole()->dead_lettered_at);
+        $this->assertSame('Applied', $this->handler->handle($this->record(TradeEvents::adjustment('1'), 7)));
+        $this->publisher->shouldReceive('publish')->once();
+        $this->idlePoll(3);
+        $this->assertNotNull(DB::table('pending_events')->sole()->dead_lettered_at);
+        $this->assertSame('10001.00000000', $this->primary->refresh()->balance);
+    }
+
     public function test_rejected_close_backlog_is_drained_in_bounded_batches_without_reposting(): void
     {
         $delivered = [];
@@ -276,6 +356,8 @@ class TradeMessageHandlerTest extends TradingTestCase
             $this->assertSame('Deferred', $this->handler->handle($this->record($close, $offset)));
         }
         $this->assertSame('Applied', $this->handler->handle($this->record(TradeEvents::open(), 5)));
+        $this->assertSame([], $delivered);
+        $this->idlePoll(3);
         $this->assertSame(['0', '1', '2', '3'], $delivered);
         $this->idlePoll(3);
         $this->assertSame(['0', '1', '2', '3', '4'], $delivered);

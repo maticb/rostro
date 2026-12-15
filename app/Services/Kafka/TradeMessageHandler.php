@@ -3,7 +3,6 @@
 namespace App\Services\Kafka;
 
 use App\Services\Trades\InvalidTradeEvent;
-use App\Services\Trades\TradeEvent;
 use App\Services\Trades\TradeEventProcessor;
 use App\Services\Trades\TradeEventValidator;
 use Illuminate\Database\LostConnectionException;
@@ -24,15 +23,12 @@ final readonly class TradeMessageHandler
 
     public function handle(Message $message): string
     {
-        if ($this->deadLetters->oversized($message->key, $message->payload)) {
-            return $this->deadLetters->reject($message, 'Decoded trade exceeds the size limit', 1);
-        }
-
         for ($attempt = 1; ; $attempt++) {
             try {
                 $event = $this->validator->parse($message->key, $message->payload);
-                $result = $this->processor->apply($event, $message->partition, $message->offset);
-                break;
+
+                // Deferred rejections are durable. The worker recovers them after committing source offsets.
+                return $this->processor->apply($event, $message->partition, $message->offset)->name;
             } catch (InvalidTradeEvent $error) {
                 return $this->deadLetters->reject($message, $error->getMessage(), $attempt);
             } catch (PDOException|LostConnectionException $error) {
@@ -49,13 +45,6 @@ final readonly class TradeMessageHandler
                 Sleep::for(250 * 2 ** ($attempt - 1))->milliseconds();
             }
         }
-
-        // Also run on replay if the open committed but a late rejection was not acknowledged.
-        if ($event->type === TradeEvent::OPENED) {
-            $this->deadLetters->drain([$message->partition], $event);
-        }
-
-        return $result->name;
     }
 
     /** @param  list<int>  $partitions */

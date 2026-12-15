@@ -8,7 +8,40 @@ use JsonException;
 
 final class TradeEventValidator
 {
+    // Bound the decoded PHP array's memory independently of Kafka's transport limits.
+    private const int MAX_RECORD_BYTES = 65536;
+
+    public static function oversized(?string $key, ?string $json): bool
+    {
+        return strlen($key ?? '') + strlen($json ?? '') > self::MAX_RECORD_BYTES;
+    }
+
     public function parse(?string $key, ?string $json): TradeEvent
+    {
+        if (self::oversized($key, $json)) {
+            throw new InvalidTradeEvent('Decoded trade exceeds the size limit');
+        }
+
+        $event = $this->decode($key, $json);
+        if (strlen($event->comment ?? '') > TradeEvent::MAX_COMMENT_BYTES) {
+            throw new InvalidTradeEvent('Comment exceeds the size limit');
+        }
+
+        return $event;
+    }
+
+    public function parseStoredClose(string $key, string $json): TradeEvent
+    {
+        // These are normalized A1 fields, already accepted under the limits in force at receipt.
+        $event = $this->decode($key, $json);
+        if ($event->type !== TradeEvent::CLOSED) {
+            throw new InvalidTradeEvent('Expected a stored close');
+        }
+
+        return $event;
+    }
+
+    private function decode(?string $key, ?string $json): TradeEvent
     {
         try {
             $data = json_decode($json ?? '', true, 32, JSON_THROW_ON_ERROR);

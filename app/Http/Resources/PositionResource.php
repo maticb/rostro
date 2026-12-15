@@ -9,6 +9,11 @@ class PositionResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        return $this->resource->only(['position_id', 'symbol', 'side', 'volume', 'open_price', 'profit', 'opened_at', 'comment']);
+        $data = $this->resource->only(['position_id', 'symbol', 'side', 'volume', 'open_price', 'profit', 'opened_at', 'comment']);
+        if ($this->comment_omitted) {
+            $data['comment_omitted'] = true;
+        }
+
+        return $data;
     }
 }

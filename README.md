@@ -15,10 +15,15 @@ docker compose up
 The first run needs internet access to build PHP and install the locked Composer
 dependencies. The app copies `.env.example` to `.env` if missing and generates
 a key if `APP_KEY` is blank. After the other services are healthy, it runs
-pending migrations and seeds demo accounts before serving requests. Demo data
-is limited to the local and testing environments. Repeat starts preserve
-existing balances, positions and tokens. No host PHP, Composer or Node
-installation is needed.
+pending migrations and seeds demo accounts before serving requests. Both
+the configured and runtime environments must be `local` or `testing` for
+demo seeding. Repeat starts preserve existing balances, positions and tokens.
+No host PHP, Composer or Node installation is needed.
+
+Fresh accounts use ticket `99887765` for the EURUSD fixtures, leaving
+`99887766` available for the Appendix A1 example. Older volumes keep their
+original ticket numbers. If that ticket is already in use for the same
+login, use an unused ticket and a fresh event UUID for a new trade.
 
 Open [the Laravel welcome page](http://127.0.0.1:8000/) or
 [the health endpoint](http://127.0.0.1:8000/up). For background startup with a
@@ -56,12 +61,68 @@ curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions?symbol=
 
 Successful responses wrap the result in `data`. Amounts, prices and volumes
 are decimal strings with eight fractional digits. The positions endpoint
-returns only open positions and applies an exact symbol match. Comments
-are untrusted plain text.
+returns up to 100 open positions in ascending ticket order with an optional
+exact symbol match. If a response includes a top-level `next_after` string,
+pass it unchanged as `after` on the next request, keeping the same symbol
+filter. For example, a page ending at ticket 123 can be continued with
+`?symbol=EURUSD&after=123`. Stop when `next_after` is absent. Each page
+reads the current open positions. Start from the first page on refresh.
+
+Comments are untrusted plain text. A stored comment larger than 4,096 UTF-8
+bytes stays in PostgreSQL. The API returns `comment: null` and
+`comment_omitted: true` for that position.
 
 Errors contain `message`. Invalid credentials or tokens return 401. Missing
 accounts and accounts owned by another user both return 404. Validation
 failures return 422 with field-specific messages in `errors`.
+
+## Simulate trades
+
+After startup, run this in a second terminal. **Each run changes the demo
+balances and positions** as the workers consume the messages.
+
+```sh
+docker compose exec app php artisan trades:simulate --count=500
+```
+
+`--count` is the total number of Kafka records and defaults to 500. Both
+the configured application environment and the Artisan runtime must be
+`local` or `testing`. The command checks all three seeded logins and their
+currencies before connecting to Kafka.
+
+The 500-record run sends 235 opens, 225 closes, 10 balance adjustments,
+25 exact replays of closes and 5 malformed JSON messages. Of the 225 closes,
+25 arrive before their opens. Their timestamps still reflect the real trade
+order. Smaller runs stop at the requested count and leave an open position
+if there is only room for one half of a pair.
+
+On delivery failure the command stops and reports how many records Kafka
+acknowledged. If a run stops after sending an early close and its matching
+open never arrives, the close stays pending without changing the balance.
+**Rerunning starts a new simulation** with fresh event UUIDs and position
+IDs. It cannot complete the interrupted pair. Once the workers catch up,
+check for unresolved closes with
+
+```sh
+docker compose exec postgres psql -U rostro -d rostro -c 'SELECT event_id, account_id, position_id FROM pending_events WHERE rejection_reason IS NULL'
+```
+
+The simulator varies entry prices, price moves, sides and lot sizes. It
+assumes 100,000 units per EURUSD lot and 100 ounces per XAUUSD lot. For
+the EUR account it trades EURUSD and converts the USD result at the exit
+price, rounding half up to cents. The consumer always receives realised
+profit in the account currency.
+
+Publication finishes before processing is guaranteed to complete. Follow
+`docker compose logs -f consumer` and check group lag below. Once caught up,
+a successful 500-record run adds 470 applied events, 235 ledger entries
+and 10 open positions. All early closes should be settled and the five
+malformed records should be on the dead-letter topic. Compare each balance
+with its ledger using
+
+```sh
+docker compose exec postgres psql -U rostro -d rostro -c 'SELECT a.login, a.balance, SUM(l.amount) AS ledger_total FROM trading_accounts a JOIN ledger_entries l ON l.account_id = a.id GROUP BY a.id ORDER BY a.login'
+```
 
 ## Kafka consumers
 
@@ -102,21 +163,23 @@ investigation.
 Ordinary dead letters retain the original key and value, including invalid
 bytes. Headers carry `reason`, `attempts`, `source-topic`, `source-partition`
 and `source-offset`. The reason excludes SQL, credentials and terminal text.
-The decoded key and value together may use up to 2 MiB minus 4 KiB reserved
-for framing and headers. Larger records go directly to the dead-letter topic
-before JSON parsing. The worker sends a small diagnostic keyed by partition
+The worker allows up to 64 KiB for the combined key and value after Kafka
+decompression. Decoding an array into PHP can use many times its JSON size,
+so this check runs before parsing and is independent of the broker's
+message limit. Larger records go directly to the dead-letter topic.
+The worker sends a small diagnostic keyed by partition
 and offset, with `diagnostic=oversized`, byte counts and SHA-256 digests.
 This omits the original bytes. A broker size error also triggers this fallback
 once. The diagnostic requires the same broker acknowledgement as any other
 dead letter.
 
 An open can reveal a conflict with a deferred close. PostgreSQL retains the
-validated close, rejection reason and source coordinates. The worker tries
-up to four matching rejections immediately after processing the open.
-Every five seconds, including idle polls, workers also check their assigned
-partitions for undelivered rejections in batches of four. This recovers
-rejections even if replaying the open exhausts its retries. Each row is
-marked sent only after Kafka acknowledges it.
+validated close, rejection reason and source coordinates in the same
+transaction as the open. The worker commits the open's offset before
+handling those rejections. Every five seconds, including idle polls, workers
+check their assigned partitions for up to four undelivered rejections.
+A transient recovery query failure postpones delivery until a later sweep.
+Each row is marked sent only after Kafka acknowledges it.
 
 Dead-letter delivery is at least once. The publisher requires a successful
 delivery report with `acks=all`. A crash between broker acknowledgement
@@ -144,12 +207,21 @@ for deferred closes.
 
 The validator requires integer identifiers, a matching login key, a timestamp
 with a time zone and exact decimal strings with at most eight fractional
-digits. It ignores unknown fields. Deferred events retain only validated A1
-fields, with UTC timestamps and decimal strings. The UTC year must be within
+digits. It ignores unknown fields. New terminal comments are limited to
+4,096 UTF-8 bytes. Deferred events retain only validated A1 fields, with UTC
+timestamps and decimal strings. Previously accepted closes can still settle
+with their original comments. The UTC year must be within
 0001–9999. Opening profit is zero. A close must match the symbol, side and full
 volume and cannot predate the open. Adjustments use signed `profit` and omit
 position-specific fields or set them to null. The bridge supplies realised
 profit in the account currency. There is no FX conversion or partial closing.
+
+On upgrade, a replay of a previously accepted trade may exceed the new
+limits. Validation precedes the UUID lookup, so the replay can go to the
+dead-letter topic even if the original already applied or is awaiting an
+open. Before reissuing any trade, use the source coordinates to identify
+the original record and check its `event_id` in `processed_events`,
+`pending_events` and `ledger_entries`. A new UUID could post it twice.
 
 Each transaction locks the account row before claiming the event UUID in
 `processed_events`. This serialises writers for the same login even when the
@@ -222,7 +294,9 @@ checks cover the welcome and health routes, Redis and Kafka. PostgreSQL creates
 a separate `rostro_testing` database on a fresh volume. PHPUnit connects to
 that database. The Redis check removes its temporary key. Kafka tests inspect
 real topic metadata and use simulated delivery and offset failures to avoid
-writing test events to the demo group. PostgreSQL tests force transient errors
+writing test events to the demo group. Simulator tests capture the published
+records, check the event mix and profit calculations, and run short batches
+through the processor in the test database. PostgreSQL tests force transient errors
 and verify the retry sequence. The concurrency tests use a temporary schema
 and two independent PHP processes. Both writers must wait on the same account
 before the test releases the lock and reconciles the ledger. To run just the

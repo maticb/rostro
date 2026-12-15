@@ -9,6 +9,7 @@ class PositionsRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'after' => ['sometimes', 'bail', 'required', 'string', 'regex:/\A[1-9][0-9]{0,18}\z/', 'integer'],
             'symbol' => ['sometimes', 'required', 'string', 'max:32', 'regex:/\A[A-Za-z0-9][A-Za-z0-9._+-]*\z/'],
         ];
     }

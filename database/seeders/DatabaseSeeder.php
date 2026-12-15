@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\TradingAccount;
 use App\Models\User;
+use App\Support\DemoEnvironment;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,7 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        if (! app()->environment('local', 'testing')) {
+        if (! DemoEnvironment::enabled()) {
             return;
         }
 
@@ -29,22 +30,26 @@ class DatabaseSeeder extends Seeder
             $this->account($alice, 5012346, 'EUR', '2500');
             $other = $this->account($bob, 5012347, 'USD', '5000');
 
-            $primary->positions()->firstOrCreate(['position_id' => 99887766], [
-                'symbol' => 'EURUSD', 'side' => 'buy', 'volume' => '1.50',
-                'open_price' => '1.08432', 'opened_at' => '2026-11-30T09:15:02.123Z',
-                'comment' => 'Entry <limit> & review',
-            ]);
+            // Reserve 99887766 for Appendix A1. Never renumber or add fixtures on an existing account.
+            if ($primary->wasRecentlyCreated) {
+                $primary->positions()->create([
+                    'position_id' => 99887765, 'symbol' => 'EURUSD', 'side' => 'buy', 'volume' => '1.50',
+                    'open_price' => '1.08432', 'opened_at' => '2026-11-30T09:15:02.123Z',
+                    'comment' => 'Entry <limit> & review',
+                ]);
+                $primary->positions()->create([
+                    'position_id' => 99887767, 'symbol' => 'XAUUSD', 'side' => 'sell', 'volume' => '0.25',
+                    'open_price' => '2651.55', 'opened_at' => '2026-11-30T09:20:00Z',
+                ]);
+            }
 
-            $other->positions()->firstOrCreate(['position_id' => 99887766], [
-                'symbol' => 'EURUSD', 'side' => 'sell', 'volume' => '0.75',
-                'open_price' => '1.08510', 'opened_at' => '2026-11-30T09:30:00Z',
-                'comment' => 'Bob demo entry',
-            ]);
-
-            $primary->positions()->firstOrCreate(['position_id' => 99887767], [
-                'symbol' => 'XAUUSD', 'side' => 'sell', 'volume' => '0.25',
-                'open_price' => '2651.55', 'opened_at' => '2026-11-30T09:20:00Z',
-            ]);
+            if ($other->wasRecentlyCreated) {
+                $other->positions()->create([
+                    'position_id' => 99887765, 'symbol' => 'EURUSD', 'side' => 'sell', 'volume' => '0.75',
+                    'open_price' => '1.08510', 'opened_at' => '2026-11-30T09:30:00Z',
+                    'comment' => 'Bob demo entry',
+                ]);
+            }
         });
     }
 

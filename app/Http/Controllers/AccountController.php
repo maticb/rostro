@@ -6,10 +6,13 @@ use App\Http\Requests\PositionsRequest;
 use App\Http\Resources\AccountResource;
 use App\Http\Resources\PositionResource;
 use App\Models\TradingAccount;
+use App\Services\Trades\TradeEvent;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class AccountController extends Controller
 {
+    private const int PAGE_SIZE = 100;
+
     public function show(TradingAccount $account): AccountResource
     {
         return new AccountResource($account);
@@ -17,12 +20,28 @@ class AccountController extends Controller
 
     public function positions(PositionsRequest $request, TradingAccount $account): AnonymousResourceCollection
     {
-        $positions = $account->positions()->whereNull('closed_at');
+        // Bound legacy comments in PostgreSQL before hydrating the page in PHP.
+        $positions = $account->positions()->whereNull('closed_at')
+            ->select(['position_id', 'symbol', 'side', 'volume', 'open_price', 'profit', 'opened_at'])
+            ->selectRaw('CASE WHEN octet_length(comment) <= ? THEN comment END AS comment,
+                         octet_length(comment) > ? AS comment_omitted',
+                [TradeEvent::MAX_COMMENT_BYTES, TradeEvent::MAX_COMMENT_BYTES]);
 
         if (($symbol = $request->validated('symbol')) !== null) {
             $positions->where('symbol', $symbol);
         }
 
-        return PositionResource::collection($positions->orderBy('position_id')->get());
+        if (($after = $request->validated('after')) !== null) {
+            $positions->where('position_id', '>', $after);
+        }
+
+        $page = $positions->orderBy('position_id')->limit(self::PAGE_SIZE + 1)->get();
+        if ($page->count() <= self::PAGE_SIZE) {
+            return PositionResource::collection($page);
+        }
+
+        $page->pop();
+
+        return PositionResource::collection($page)->additional(['next_after' => (string) $page->last()->position_id]);
     }
 }

@@ -98,6 +98,21 @@ class TradeEventProcessorTest extends TradingTestCase
         $this->assertSame([$other['event_id'], $open['event_id'], $close['event_id']], array_column($this->updates, 'eventId'));
     }
 
+    public function test_a_close_accepted_before_the_size_limits_still_settles_without_losing_its_comment(): void
+    {
+        $close = TradeEvents::close();
+        $this->assertSame(TradeEventResult::Deferred, $this->process($close));
+        $legacy = str_repeat('x', 70000);
+        $close['comment'] = $legacy;
+        DB::table('pending_events')->where('event_id', $close['event_id'])
+            ->update(['payload' => json_encode($close, JSON_THROW_ON_ERROR)]);
+
+        $this->assertSame(TradeEventResult::Applied, $this->process(TradeEvents::open()));
+        $this->assertDatabaseCount('pending_events', 0);
+        $this->assertSame($legacy, $this->primary->ledgerEntries()->where('event_id', $close['event_id'])->sole()->comment);
+        $this->assertReconciled('9987.65999999');
+    }
+
     public function test_conflicting_pending_close_cannot_block_a_valid_open_or_later_close(): void
     {
         $bad = array_replace(TradeEvents::close(), ['side' => 'sell']);

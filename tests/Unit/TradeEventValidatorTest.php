@@ -10,6 +10,28 @@ use Tests\Support\TradeEvents;
 
 class TradeEventValidatorTest extends TestCase
 {
+    public function test_the_raw_byte_budget_includes_the_key_and_is_checked_before_parsing(): void
+    {
+        $validator = new TradeEventValidator;
+        $payload = str_pad(json_encode(TradeEvents::open()), 65536 - strlen('5012345'));
+        $this->assertSame(456, $validator->parse('5012345', $payload)->positionId);
+        $this->expectException(InvalidTradeEvent::class);
+        $this->expectExceptionMessage('Decoded trade exceeds the size limit');
+        $validator->parse('5012345', $payload.'{');
+    }
+
+    public function test_comments_are_limited_in_utf8_bytes(): void
+    {
+        $validator = new TradeEventValidator;
+        $data = TradeEvents::open();
+        $data['comment'] = str_repeat('é', 2048);
+        $this->assertSame($data['comment'], $validator->parse('5012345', json_encode($data))->comment);
+        $data['comment'] .= 'a';
+        $this->expectException(InvalidTradeEvent::class);
+        $this->expectExceptionMessage('Comment exceeds the size limit');
+        $validator->parse('5012345', json_encode($data));
+    }
+
     public function test_normalizes_decimal_strings_and_offsets_without_losing_precision(): void
     {
         $close = TradeEvents::close();

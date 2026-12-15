@@ -115,7 +115,7 @@ class AccountApiTest extends TradingTestCase
         $bob = TradingAccount::where('login', 5012347)->firstOrFail();
         $this->assertSame([['id' => $bob->id, 'login' => 5012347]], $this->login('bob@example.test'));
         $expected = ['data' => [[
-            'position_id' => 99887766, 'side' => 'sell', 'symbol' => 'EURUSD',
+            'position_id' => 99887765, 'side' => 'sell', 'symbol' => 'EURUSD',
             'volume' => '0.75000000', 'open_price' => '1.08510000', 'profit' => '0.00000000',
             'opened_at' => '2026-11-30T09:30:00.000000Z', 'comment' => 'Bob demo entry',
         ]]];
@@ -142,7 +142,7 @@ class AccountApiTest extends TradingTestCase
         ]);
         $this->get($url)->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.1.symbol', 'XAUUSD');
         $this->get($url.'?symbol=EURUSD')->assertOk()->assertExactJson(['data' => [[
-            'position_id' => 99887766, 'side' => 'buy', 'symbol' => 'EURUSD',
+            'position_id' => 99887765, 'side' => 'buy', 'symbol' => 'EURUSD',
             'volume' => '1.50000000', 'open_price' => '1.08432000', 'profit' => '0.00000000',
             'opened_at' => '2026-11-30T09:15:02.123000Z', 'comment' => 'Entry <limit> & review',
         ]]]);
@@ -150,5 +150,49 @@ class AccountApiTest extends TradingTestCase
         foreach (['=', '[]=x', '=%25', '='.str_repeat('X', 33)] as $invalid) {
             $this->get($url.'?symbol'.$invalid)->assertUnprocessable()->assertJsonValidationErrors('symbol');
         }
+    }
+
+    public function test_positions_page_by_ticket_with_a_fixed_limit_owner_scope_and_symbol_filter(): void
+    {
+        $this->login();
+        $url = "/api/accounts/{$this->primary->id}/positions";
+        $rows = [];
+        foreach (range(101, 1) as $ticket) {
+            $rows[] = [
+                'account_id' => $this->primary->id, 'position_id' => $ticket, 'symbol' => 'GBPUSD',
+                'side' => 'sell', 'volume' => '0.25', 'open_price' => '1.28', 'opened_at' => now(),
+                'comment' => str_repeat('é', 2048),
+            ];
+        }
+        $this->primary->positions()->insert($rows);
+
+        $first = $this->get($url.'?symbol=GBPUSD&per_page=1000')->assertOk()
+            ->assertJsonCount(100, 'data')->assertJsonPath('next_after', '100')
+            ->assertJsonPath('data.0.comment', str_repeat('é', 2048));
+        $this->assertSame(range(1, 100), array_column($first->json('data'), 'position_id'));
+        $this->get($url.'?symbol=GBPUSD&after='.$first->json('next_after'))->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.position_id', 101)
+            ->assertJsonMissingPath('next_after');
+        $this->get($url.'?after=100')->assertOk()->assertJsonCount(3, 'data');
+        $bob = TradingAccount::where('login', 5012347)->firstOrFail();
+        $this->get("/api/accounts/{$bob->id}/positions?after=100")->assertNotFound();
+
+        foreach (['0', '-1', '1.5', '9223372036854775808', 'bad', ''] as $after) {
+            $this->get($url.'?after='.$after)->assertUnprocessable()->assertJsonValidationErrors('after');
+        }
+        $this->get($url.'?after[]=1')->assertUnprocessable()->assertJsonValidationErrors('after');
+    }
+
+    public function test_oversized_legacy_comments_are_omitted_from_the_response_only(): void
+    {
+        $this->login();
+        $legacy = str_repeat('é', 2049);
+        $position = $this->primary->positions()->where('symbol', 'EURUSD')->sole();
+        $position->update(['comment' => $legacy]);
+
+        $this->get("/api/accounts/{$this->primary->id}/positions")->assertOk()
+            ->assertJsonPath('data.0.comment', null)->assertJsonPath('data.0.comment_omitted', true)
+            ->assertJsonMissingPath('data.1.comment_omitted');
+        $this->assertSame($legacy, $position->refresh()->comment);
     }
 }

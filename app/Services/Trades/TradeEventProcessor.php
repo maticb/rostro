@@ -92,7 +92,7 @@ final readonly class TradeEventProcessor
         foreach ($candidates as $candidate) {
             $pending = DB::table('pending_events')->where('event_id', $candidate->event_id);
             try {
-                $close = $this->validator->parse((string) $account->login, $candidate->payload);
+                $close = $this->validator->parseStoredClose((string) $account->login, $candidate->payload);
                 $this->close($account, $position, $close);
             } catch (InvalidTradeEvent $error) {
                 $pending->update(['rejection_reason' => $error->getMessage()]);
