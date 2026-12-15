@@ -30,7 +30,11 @@ class AccountApiTest extends TradingTestCase
             ['id' => $secondary->id, 'login' => 5012346],
         ], $this->login());
 
-        $this->primary->update(['balance' => '-1234567890123456.12345678']);
+        $this->primary->ledgerEntries()->create([
+            'type' => 'balance.adjusted',
+            'amount' => '-1234567890133456.12345678',
+            'occurred_at' => now(),
+        ]);
         $this->get("/api/accounts/{$this->primary->id}")->assertOk()->assertExactJson(['data' => [
             'id' => $this->primary->id, 'login' => 5012345, 'currency' => 'USD',
             'balance' => '-1234567890123456.12345678',

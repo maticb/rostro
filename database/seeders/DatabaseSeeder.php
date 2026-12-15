@@ -50,7 +50,7 @@ class DatabaseSeeder extends Seeder
 
     private function account(User $user, int $login, string $currency, string $balance): TradingAccount
     {
-        $account = $user->tradingAccounts()->firstOrCreate(['login' => $login], compact('currency', 'balance'));
+        $account = $user->tradingAccounts()->firstOrCreate(['login' => $login], compact('currency'));
 
         if ($account->wasRecentlyCreated) {
             $account->ledgerEntries()->create([

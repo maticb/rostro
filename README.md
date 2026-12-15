@@ -61,6 +61,60 @@ Errors contain `message`. Invalid credentials or tokens return 401. Missing
 accounts and accounts owned by another user both return 404. Validation
 failures return 422 with field-specific messages in `errors`.
 
+## Processing trade events
+
+`App\Services\Trades\TradeEventProcessor::process($key, $json)` accepts the
+MT5 login as a string key and an Appendix A1 JSON message. The processor
+is ready to call directly. Kafka consumers, retries and dead-letter delivery
+are separate work.
+
+| Result | Meaning |
+| --- | --- |
+| `Applied` | An open, close or balance adjustment committed. An open may also settle a waiting close. |
+| `Duplicate` | The event UUID was already accepted. No financial changes or notifications were repeated. |
+| `Deferred` | A close arrived first. Its validated fields are stored until the matching open arrives. |
+
+The validator requires integer identifiers, a matching login key, a timestamp
+with a time zone and exact decimal strings with at most eight fractional
+digits. It ignores unknown fields. Deferred events retain only validated A1
+fields, with UTC timestamps and decimal strings. The UTC year must be within
+0001–9999. Opening profit is zero. A close must match the symbol, side and full
+volume and cannot predate the open. Adjustments use signed `profit` and omit
+position-specific fields or set them to null. The bridge supplies realised
+profit in the account currency. There is no FX conversion or partial closing.
+
+Each transaction locks the account row before claiming the event UUID in
+`processed_events`. This serialises writers for the same login even when the
+position does not exist yet. Different accounts can progress independently.
+The unique UUID also covers opens and deferred closes, which have no ledger
+entry at receipt. A rollback releases the claim for replay.
+
+Accounts start at zero. A PostgreSQL trigger posts each immutable ledger
+entry to the balance using exact addition in the same transaction. Direct
+balance edits and changes to a funded account's currency are rejected.
+PostgreSQL owns both the lock and the write, so there is no Redis lease to
+renew while a transaction is running.
+
+Distinct early closes for the same account and position wait for the open.
+That lets the consumer acknowledge each stored event without stalling the
+partition. The open settles the earliest valid close by `occurred_at`,
+breaking ties by ascending event UUID. This assumes one full close per
+position. Rejected candidates keep their `pending_events.rejection_reason`
+for reconciliation. Only the winning close changes the balance.
+
+Under the account lock the processor checks the projected balance with
+Brick Math before applying an adjustment or close. A result outside
+`NUMERIC(24,8)` is a permanent event error. An overflowing deferred close
+cannot roll back the open or prevent another valid candidate from settling.
+
+Invalid messages and conflicting transitions raise `InvalidTradeEvent`.
+Database failures propagate to the caller. Each applied event dispatches
+`PositionUpdated` after commit to the private `accounts.{id}` channel with
+identifiers only. Local broadcasting uses the log driver. The notification
+is a refresh hint and has no durable delivery guarantee. Laravel reports
+broadcast failures separately so they do not interrupt other notifications
+or make a committed trade appear to fail.
+
 ## Configuration
 
 Only the app publishes a port, bound to loopback. To change it, edit `APP_PORT`
@@ -99,7 +153,11 @@ decimal precision, database constraints and ledger integrity. Infrastructure
 checks cover the welcome and health routes, Redis and Kafka. PostgreSQL creates
 a separate `rostro_testing` database on a fresh volume. PHPUnit connects to
 that database. The Redis check removes its temporary key and the Kafka check
-creates no topics.
+creates no topics. The concurrency test uses a temporary PostgreSQL schema
+and two independent PHP processes. It checks both writers are blocked on the
+same account before releasing the lock, then reconciles the final balance
+with the ledger. To run just the trade tests, use
+`docker compose exec app php artisan test --filter Trade`.
 
 If reusing a volume created before the test database was added, create the
 missing database once with `docker compose exec postgres createdb -U rostro rostro_testing`

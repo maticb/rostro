@@ -10,6 +10,7 @@
         "ext-pdo_pgsql": "*",
         "ext-rdkafka": "*",
         "ext-redis": "*",
+        "brick/math": "^1.0",
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4.5",
         "laravel/tinker": "^3.0"

@@ -20,7 +20,7 @@ class TradingDatabaseTest extends TradingTestCase
             'type' => 'position.closed', 'position_id' => $position->position_id,
             'amount' => '-1.50', 'occurred_at' => $position->closed_at,
         ]);
-        $this->primary->update(['balance' => '9998.50']);
+        $this->assertSame('9998.50000000', $this->primary->refresh()->balance);
 
         $this->seed();
         $this->assertDatabaseCount('users', 2);
@@ -45,6 +45,9 @@ class TradingDatabaseTest extends TradingTestCase
             'duplicate position within account' => ['UPDATE positions SET position_id = 99887766 WHERE position_id = 99887767', '23505'],
             'duplicate opening' => ['INSERT INTO ledger_entries(account_id,type,amount,occurred_at) SELECT account_id,type,amount,occurred_at FROM ledger_entries', '23505'],
             'currency' => ["UPDATE trading_accounts SET currency = 'us'", '23514'],
+            'funded currency change' => ["UPDATE trading_accounts SET currency = 'EUR' WHERE login = 5012345", '23514'],
+            'direct balance change' => ['UPDATE trading_accounts SET balance = 1', '23514'],
+            'nonzero initial balance' => ["INSERT INTO trading_accounts (user_id,login,currency,balance) SELECT id, 123, 'EUR', 10 FROM users LIMIT 1", '23514'],
             'invalid login' => ['UPDATE trading_accounts SET login = -1 WHERE login = 5012345', '23514'],
             'non-finite balance' => ["UPDATE trading_accounts SET balance = 'NaN'", '23514'],
             'zero volume' => ['UPDATE positions SET volume = 0', '23514'],
