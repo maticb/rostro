@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\PositionsRequest;
+use App\Http\Requests\SummaryRequest;
 use App\Http\Resources\AccountResource;
 use App\Http\Resources\PositionResource;
+use App\Http\Resources\PositionSummaryResource;
 use App\Models\TradingAccount;
 use App\Services\Pricing\PositionQuotes;
 use App\Services\Trades\TradeEvent;
@@ -17,6 +19,21 @@ class AccountController extends Controller
     public function show(TradingAccount $account): AccountResource
     {
         return new AccountResource($account);
+    }
+
+    public function summary(SummaryRequest $request, TradingAccount $account): AnonymousResourceCollection
+    {
+        $rows = $account->positions()->toBase()
+            ->whereNotNull('closed_at')
+            ->where('closed_at', '>=', $request->startUtc())
+            ->where('closed_at', '<', $request->endUtcExclusive())
+            ->select('symbol')
+            ->selectRaw('COUNT(*) AS trade_count, SUM(volume) AS total_volume, SUM(profit) AS realised_profit')
+            ->groupBy('symbol')
+            ->orderBy('symbol')
+            ->get();
+
+        return PositionSummaryResource::collection($rows);
     }
 
     public function positions(

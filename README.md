@@ -111,6 +111,46 @@ failure or Redis outage leaves positions readable with HTTP 200. Valid quotes
 remain visible and affected symbols have only `status: unavailable`. Quotes
 never change stored profit, balances or ledger entries.
 
+### Summarise closed positions
+
+Use the account ID and token from the login example. Both `from` and `to`
+are required query parameters in `YYYY-MM-DD` format.
+
+```bash
+curl -fsS -H "Authorization: Bearer $token" \
+  "$api/accounts/$id/summary?from=2026-11-01&to=2026-11-30"
+```
+
+Both dates include the entire UTC day. Use the same date for a single day.
+Invalid dates and reversed ranges return 422. A trade counts on its original
+close date once the close has committed, even if it opened before the range
+or the bridge delivered its events out of order.
+
+The API returns one row per symbol, sorted by symbol. Volume is in lots and
+realised profit is the sum of signed close profits in the account currency.
+Both totals are exact decimal strings. Open positions, cash adjustments and
+display quotes have no effect on the summary. An example result follows.
+
+```json
+{
+  "data": [
+    {
+      "symbol": "EURUSD",
+      "trade_count": 2,
+      "total_volume": "3.50000001",
+      "realised_profit": "1.00000000"
+    }
+  ]
+}
+```
+
+A fresh demo starts with no closed trades and returns `{"data":[]}`. To see
+activity, [simulate trades](#simulate-trades), wait for the consumers to catch
+up and choose dates covering the simulation's last two hours in UTC.
+
+See [response size by symbol count](docs/performance.md#response-size-by-symbol-count)
+for measurements and a repeatable test with up to 10,000 symbols.
+
 ## Simulate trades
 
 After startup, run this in a second terminal. **Each run changes the demo

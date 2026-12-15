@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\TradingAccount;
+use App\Services\Trades\TradeEventProcessor;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\TradeEvents;
@@ -60,6 +61,33 @@ class TradeConcurrencyTest extends TestCase
         $this->assertSame($account->balance, $account->ledgerEntries()->sum('amount'));
         $this->assertSame(2, DB::table('processed_events')->whereNotNull('applied_at')->count());
         $this->assertDatabaseCount('pending_events', 0);
+    }
+
+    public function test_summary_sees_a_close_only_after_the_writer_commits(): void
+    {
+        $account = TradingAccount::where('login', 5012345)->sole();
+        $this->withToken($account->user->createToken('test')->plainTextToken);
+        $url = "/api/accounts/{$account->id}/summary?from=2026-11-30&to=2026-11-30";
+        $processor = app(TradeEventProcessor::class);
+        $processor->process('5012345', json_encode(TradeEvents::open(), JSON_THROW_ON_ERROR));
+
+        config(['database.connections.summary_reader' => [
+            ...config('database.connections.pgsql'), 'search_path' => $this->schema,
+        ]]);
+        DB::transaction(function () use ($processor, $url) {
+            $processor->process('5012345', json_encode(TradeEvents::close(), JSON_THROW_ON_ERROR));
+            $this->assertSame(1, DB::table('positions')->whereNotNull('closed_at')->count());
+            DB::usingConnection('summary_reader', function () use ($url) {
+                DB::statement("SET lock_timeout = '1s'");
+                $this->get($url)->assertOk()->assertExactJson(['data' => []]);
+            });
+        });
+
+        DB::usingConnection('summary_reader', function () use ($url) {
+            $this->get($url)->assertOk()->assertExactJson(['data' => [
+                ['symbol' => 'EURUSD', 'trade_count' => 1, 'total_volume' => '1.50000000', 'realised_profit' => '-12.34000001'],
+            ]]);
+        });
     }
 
     private function race(array $first, array $second): array
