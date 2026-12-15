@@ -1,8 +1,8 @@
 # TradeLedger
 
-This is an empty Laravel 13 application running on PHP 8.5. It starts with
-PostgreSQL 16, Redis 7 and one Apache Kafka 4.2 KRaft broker. Startup leaves
-the stock migrations unapplied and creates no users, jobs or topics.
+TradeLedger exposes account balances and open positions through a Laravel 13
+API. The local stack runs PHP 8.5, PostgreSQL 16, Redis 7 and a single Apache
+Kafka 4.2 KRaft broker.
 
 ## Start locally
 
@@ -14,13 +14,52 @@ docker compose up
 
 The first run needs internet access to build PHP and install the locked Composer
 dependencies. The app copies `.env.example` to `.env` if missing and generates
-a key if `APP_KEY` is blank. It waits for the three services to be healthy
-before starting Laravel. No host PHP, Composer or Node installation is needed.
+a key if `APP_KEY` is blank. After the other services are healthy, it runs
+pending migrations and seeds demo accounts before serving requests. Demo data
+is limited to the local and testing environments. Repeat starts preserve
+existing balances, positions and tokens. No host PHP, Composer or Node
+installation is needed.
 
 Open [the Laravel welcome page](http://127.0.0.1:8000/) or
 [the health endpoint](http://127.0.0.1:8000/up). For background startup with a
 readiness check, use `docker compose up -d --wait`. Run `docker compose ps` to
 see all four services and `docker compose logs app` to inspect startup.
+
+## Try the account API
+
+Both demo users have the local password `password`. Alice owns MT5 logins
+`5012345` (USD) and `5012346` (EUR). Bob owns `5012347` (USD). Sign in as
+`alice@example.test` or `bob@example.test` to get a Sanctum token and the
+list of accounts that user can access.
+
+Send `email` and `password` in the POST body as JSON or form data. The login
+endpoint returns 422 if either field appears in the query string, even when
+the body also contains valid credentials.
+
+The following Bash example uses curl and Python 3 to select Alice's first
+account. The URLs take the **account ID** from the login response. The MT5
+login identifies the account in trade events.
+
+```bash
+api=http://localhost:8000/api
+login=$(curl -fsS "$api/login" -H 'Content-Type: application/json' \
+  -d '{"email":"alice@example.test","password":"password"}')
+token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["token"])' <<< "$login")
+id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["accounts"][0]["id"])' <<< "$login")
+
+curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id"
+curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions"
+curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions?symbol=EURUSD"
+```
+
+Successful responses wrap the result in `data`. Amounts, prices and volumes
+are decimal strings with eight fractional digits. The positions endpoint
+returns only open positions and applies an exact symbol match. Comments
+are untrusted plain text.
+
+Errors contain `message`. Invalid credentials or tokens return 401. Missing
+accounts and accounts owned by another user both return 404. Validation
+failures return 422 with field-specific messages in `errors`.
 
 ## Configuration
 
@@ -41,10 +80,10 @@ values later does not reconfigure a populated volume. Sessions use cookies.
 Laravel resolves a fresh `RdKafka\Conf` with the configured bootstrap servers for
 each client. The broker uses plaintext on the Compose network.
 
-The PHP image builds from `docker/`. The checkout is mounted at runtime and
-Composer dependencies live in a named volume. Use `docker compose up --build`
-after changing the Dockerfile or startup script. `docker compose down` stops the
-stack and retains named volumes.
+The PHP image builds from `docker/`. Compose runs `docker/start.sh` from the
+mounted checkout and keeps Composer dependencies in a named volume. Use
+`docker compose up --build` after changing the Dockerfile. `docker compose down`
+stops the stack and retains named volumes.
 
 ## Verify
 
@@ -55,11 +94,12 @@ second terminal.
 docker compose exec app php artisan test
 ```
 
-The tests check the welcome and health routes, exact decimal arithmetic in
-PostgreSQL, a Redis cache round trip and Kafka broker discovery. PostgreSQL
-creates a separate `rostro_testing` database when it initialises a fresh
-volume. PHPUnit connects to that database. The Redis check removes its
-temporary key and the Kafka check creates no topics.
+The tests cover authentication, account ownership, position filtering,
+decimal precision, database constraints and ledger integrity. Infrastructure
+checks cover the welcome and health routes, Redis and Kafka. PostgreSQL creates
+a separate `rostro_testing` database on a fresh volume. PHPUnit connects to
+that database. The Redis check removes its temporary key and the Kafka check
+creates no topics.
 
 If reusing a volume created before the test database was added, create the
 missing database once with `docker compose exec postgres createdb -U rostro rostro_testing`
@@ -73,7 +113,7 @@ docker compose exec app php artisan tinker --execute='dump(DB::scalar("select cu
 docker compose exec app php artisan tinker --execute='$k = new RdKafka\Producer(app(RdKafka\Conf::class)); dump(count($k->getMetadata(true, null, 5000)->getBrokers()));'
 ```
 
-Check for an empty database, Redis keyspace and Kafka topic list with
+To inspect the application tables, Redis keyspace and Kafka topic list, run
 
 ```sh
 docker compose exec postgres psql -U rostro -d rostro -c '\dt'

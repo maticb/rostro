@@ -6,6 +6,7 @@ services:
             context: ./docker
             args:
                 APP_UID: ${APP_UID:-1000}
+        command: ["sh", "docker/start.sh"]
         ports:
             - "127.0.0.1:${APP_PORT:-8000}:8000"
         volumes:
