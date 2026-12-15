@@ -33,6 +33,7 @@ services:
             POSTGRES_PASSWORD: ${DB_PASSWORD:-rostro}
         volumes:
             - postgres:/var/lib/postgresql/data
+            - ./docker/postgres/testing.sql:/docker-entrypoint-initdb.d/testing.sql:ro
         healthcheck:
             test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
             interval: 5s

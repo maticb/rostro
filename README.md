@@ -48,15 +48,25 @@ stack and retains named volumes.
 
 ## Verify
 
-Run the stock Laravel tests in a second terminal.
+Once the app is healthy, leave Compose running and run the test suite in a
+second terminal.
 
 ```sh
 docker compose exec app php artisan test
 ```
 
-The tests use isolated settings. To query the live services through Laravel,
-run these commands. With the defaults, expect `rostro`, `true` for Redis PING
-and `1` for the broker count.
+The tests check the welcome and health routes, exact decimal arithmetic in
+PostgreSQL, a Redis cache round trip and Kafka broker discovery. PostgreSQL
+creates a separate `rostro_testing` database when it initialises a fresh
+volume. PHPUnit connects to that database. The Redis check removes its
+temporary key and the Kafka check creates no topics.
+
+If reusing a volume created before the test database was added, create the
+missing database once with `docker compose exec postgres createdb -U rostro rostro_testing`
+using the default local username. Fresh checkouts need no extra setup.
+
+To check the application connections manually, run these commands. With the
+defaults, expect `rostro`, `true` for Redis PING and `1` for the broker count.
 
 ```sh
 docker compose exec app php artisan tinker --execute='dump(DB::scalar("select current_database()"), Illuminate\Support\Facades\Redis::ping());'
