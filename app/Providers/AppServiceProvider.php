@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\Pricing\CachedPricingClient;
 use App\Services\Pricing\PricingClient;
 use App\Services\Pricing\SoapPricingClient;
 use Illuminate\Http\Request;
@@ -17,7 +18,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(PricingClient::class, SoapPricingClient::class);
+        $this->app->bind(PricingClient::class, CachedPricingClient::class);
+        $this->app->when(CachedPricingClient::class)
+            ->needs(PricingClient::class)
+            ->give(SoapPricingClient::class);
 
         $this->app->bind(Conf::class, function (): Conf {
             $config = new Conf;

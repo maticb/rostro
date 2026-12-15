@@ -2,10 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Services\Pricing\PricingClient;
 use App\Services\Pricing\PricingException;
 use App\Services\Pricing\PricingFailure;
 use App\Services\Pricing\QuoteResponseParser;
+use App\Services\Pricing\SoapPricingClient;
 use DOMDocument;
 use DOMXPath;
 use GuzzleHttp\Exception\NetworkTimeoutException;
@@ -51,7 +51,7 @@ class SoapPricingClientTest extends TestCase
             return Http::response(file_get_contents(resource_path('fixtures/pricing/get-quotes-success.xml')));
         });
 
-        $quotes = app(PricingClient::class)->getQuotes(['EURUSD', 'EURUSD', 'GBPUSD']);
+        $quotes = app(SoapPricingClient::class)->getQuotes(['EURUSD', 'EURUSD', 'GBPUSD']);
         $this->assertCount(1, $quotes);
         $this->assertSame('1.08430', $quotes->get('EURUSD')->bid);
         $this->assertNull($quotes->get('GBPUSD'));
@@ -72,7 +72,7 @@ class SoapPricingClientTest extends TestCase
             Http::allowStrayRequests([$endpoint]);
             config(['pricing.endpoint' => $endpoint]);
 
-            $quotes = app(PricingClient::class)->getQuotes(['EURUSD']);
+            $quotes = app(SoapPricingClient::class)->getQuotes(['EURUSD']);
             $this->assertSame('1.08430', $quotes->get('EURUSD')->bid);
         } finally {
             $server->stop(0);
@@ -92,7 +92,7 @@ class SoapPricingClientTest extends TestCase
     public function test_the_demo_fixture_works_without_http_and_keeps_symbol_case(): void
     {
         config(['pricing.endpoint' => null]);
-        $client = app(PricingClient::class);
+        $client = app(SoapPricingClient::class);
         $this->assertSame('2651.55', $client->getQuotes(['XAUUSD'])->get('XAUUSD')->ask);
         $this->assertCount(0, $client->getQuotes(['eurusd', 'GBPUSD']));
         Http::assertNothingSent();
@@ -100,7 +100,7 @@ class SoapPricingClientTest extends TestCase
 
     public function test_an_empty_batch_does_not_make_a_request(): void
     {
-        $this->assertCount(0, app(PricingClient::class)->getQuotes([]));
+        $this->assertCount(0, app(SoapPricingClient::class)->getQuotes([]));
         Http::assertNothingSent();
     }
 
@@ -127,7 +127,7 @@ class SoapPricingClientTest extends TestCase
         $fixture = file_get_contents(resource_path('fixtures/pricing/get-quotes-success.xml'));
         $xml = str_replace(['EURUSD', 'XAUUSD'], ['0', '1'], $fixture);
         Http::fake([self::ENDPOINT => Http::response($xml)]);
-        $client = app(PricingClient::class);
+        $client = app(SoapPricingClient::class);
 
         foreach ([['0'], ['0', '1'], ['missing'], []] as $request) {
             $quotes = $client->getQuotes($request);
@@ -150,7 +150,7 @@ class SoapPricingClientTest extends TestCase
         $fixture = file_get_contents(resource_path('fixtures/pricing/get-quotes-success.xml'));
         $xml = str_replace(['EURUSD', 'XAUUSD'], ['123', '000123'], $fixture);
         Http::fake([self::ENDPOINT => Http::response($xml)]);
-        $client = app(PricingClient::class);
+        $client = app(SoapPricingClient::class);
 
         $symbols = [];
         foreach ($client->getQuotes(['123', '000123', '123']) as $symbol => $quote) {
@@ -231,7 +231,7 @@ class SoapPricingClientTest extends TestCase
     private function assertFailure(PricingFailure $reason, array $symbols = ['EURUSD']): void
     {
         try {
-            app(PricingClient::class)->getQuotes($symbols);
+            app(SoapPricingClient::class)->getQuotes($symbols);
             $this->fail('Expected a pricing exception.');
         } catch (PricingException $error) {
             $this->assertSame($reason, $error->reason);

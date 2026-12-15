@@ -273,8 +273,8 @@ as a JSON object, including when empty.
 
 Bid and ask remain decimal strings, including trailing zeros. The UTC
 timestamp comes from the source. Both sample quotes are dated
-`2026-11-30T09:15:02Z`. The positions API and
-trade consumers currently run independently of this client.
+`2026-11-30T09:15:02Z`. The positions API and trade consumers currently run
+independently of this client.
 
 Set `PRICING_ENDPOINT` to an HTTP(S) stub reachable from the app container to
 exercise the network path. The assumed SOAP 1.1 request uses one
@@ -283,16 +283,48 @@ namespace `urn:legacy-pricing:v1` and `SOAPAction: "urn:legacy-pricing:v1#GetQuo
 Confirm this format against the provider's WSDL before connecting a live service.
 
 The connection and total timeouts default to one and two seconds respectively
-(`PRICING_CONNECT_TIMEOUT` and `PRICING_TIMEOUT`). Each batch makes one attempt.
+(`PRICING_CONNECT_TIMEOUT` and `PRICING_TIMEOUT`). A batch makes at most one
+upstream request.
 Responses must be UTF-8 XML without a DTD and are limited to 256 KiB.
 The parser accepts an empty quote set and rejects unexpected text in place
 of quotes. A `PricingException` distinguishes SOAP faults
 (including HTTP 500), timeouts, other transport or HTTP errors, malformed or
-oversized responses, invalid symbols and configuration errors. To run just the
-pricing tests, including a temporary loopback HTTP server, use
+oversized responses, invalid symbols and configuration errors.
+
+### Redis quote cache
+
+The application resolves `PricingClient` to a cached client. Redis keeps each
+quote for **five seconds** from publication. A hit never extends its lifetime.
+Keys include the environment, a fingerprint of the feed and the exact symbol.
+This assumes every authorised client sees the same prices for that feed.
+The source timestamp is preserved independently of the cache lifetime.
+
+A short Redis script atomically reads the batch and reserves missing symbols.
+The caller requests only the symbols it reserved. A second script checks the
+owner before replacing each reservation, so a delayed response cannot
+overwrite a newer quote. A crashed worker's reservation expires after five
+seconds by default, or three seconds beyond a longer configured HTTP timeout.
+Callers publish their own results before waiting for others. All symbols
+share a 2.5-second wait budget.
+
+Missing symbols and upstream failures have a one-second cooldown. Redis also
+keeps that outcome under a key unique to the reservation for the lease
+duration. A caller that saw the reservation can still learn the result if
+the cooldown expires while another symbol loads. New callers can retry after
+one second. A newer entry takes precedence and missing symbols stay absent.
+A `PricingException` reports the first failure in request order and carries
+the other validated quotes in `$exception->available`, even if one cache
+entry was malformed. If Redis cannot coordinate requests, the client reports
+a cache failure and avoids a surge of direct SOAP calls. It never substitutes
+a zero or an expired price.
+
+The pricing tests use isolated keys in the real Redis cache database. Four
+independent PHP processes exercise simultaneous misses, overlapping batches
+and a failing upstream. A separate loopback test exercises the HTTP adapter.
+Run the pricing tests with
 
 ```sh
-docker compose exec app php artisan test --filter 'SoapPricingClient|QuoteResponseParser'
+docker compose exec app php artisan test --filter 'Pricing|QuoteResponseParser'
 ```
 
 ## Configuration

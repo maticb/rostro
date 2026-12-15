@@ -2,8 +2,6 @@
 
 namespace App\Services\Pricing;
 
-use Brick\Math\BigDecimal;
-use Carbon\CarbonImmutable;
 use DOMDocument;
 use DOMElement;
 use DOMText;
@@ -54,17 +52,12 @@ final class QuoteResponseParser
         $quotes = [];
         foreach ($nodes as $node) {
             $this->rejectText($node);
-            $symbol = $this->field($xpath, $node, 'Symbol');
-            $bid = $this->field($xpath, $node, 'Bid');
-            $ask = $this->field($xpath, $node, 'Ask');
-            $timestamp = $this->field($xpath, $node, 'Timestamp');
-            if (! Quote::validSymbol($symbol)
-                || ! $this->validPrice($bid) || ! $this->validPrice($ask)
-                || BigDecimal::of($bid)->isGreaterThan($ask)) {
-                throw new PricingException(PricingFailure::InvalidResponse);
-            }
-
-            $quotes[] = new Quote($symbol, $bid, $ask, $this->timestamp($timestamp));
+            $quotes[] = Quote::fromValues(
+                $this->field($xpath, $node, 'Symbol'),
+                $this->field($xpath, $node, 'Bid'),
+                $this->field($xpath, $node, 'Ask'),
+                $this->field($xpath, $node, 'Timestamp'),
+            );
         }
 
         return new QuoteMap(...$quotes);
@@ -126,25 +119,5 @@ final class QuoteResponseParser
         }
 
         return trim($elements[0]->textContent);
-    }
-
-    private function validPrice(string $price): bool
-    {
-        return preg_match('/\A[0-9]{1,16}(?:\.[0-9]{1,8})?\z/', $price) && BigDecimal::of($price)->isPositive();
-    }
-
-    private function timestamp(string $value): CarbonImmutable
-    {
-        if (! preg_match('/\A(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)\z/', $value, $date)
-            || ! checkdate((int) $date[2], (int) $date[3], (int) $date[1])) {
-            throw new PricingException(PricingFailure::InvalidResponse);
-        }
-
-        $utc = CarbonImmutable::parse($value)->utc();
-        if ($utc->year < 1 || $utc->year > 9999) {
-            throw new PricingException(PricingFailure::InvalidResponse);
-        }
-
-        return $utc;
     }
 }

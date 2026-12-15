@@ -25,13 +25,7 @@ final readonly class SoapPricingClient implements PricingClient
             return new QuoteMap;
         }
 
-        foreach ($symbols as $symbol) {
-            if (! Quote::validSymbol($symbol)) {
-                throw new PricingException(PricingFailure::InvalidSymbol);
-            }
-        }
-
-        $symbols = array_unique($symbols);
+        $symbols = Quote::distinctSymbols($symbols);
         $endpoint = config('pricing.endpoint');
         if ($endpoint === null || $endpoint === '') {
             $fixture = resource_path('fixtures/pricing/get-quotes-success.xml');
