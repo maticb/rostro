@@ -1,0 +1,19 @@
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+               xmlns:px="urn:legacy-pricing:v1">
+  <soap:Body>
+    <px:GetQuotesResponse>
+      <px:Quote>
+        <px:Symbol>EURUSD</px:Symbol>
+        <px:Bid>1.08430</px:Bid>
+        <px:Ask>1.08434</px:Ask>
+        <px:Timestamp>2026-11-30T09:15:02Z</px:Timestamp>
+      </px:Quote>
+      <px:Quote>
+        <px:Symbol>XAUUSD</px:Symbol>
+        <px:Bid>2651.20</px:Bid>
+        <px:Ask>2651.55</px:Ask>
+        <px:Timestamp>2026-11-30T09:15:02Z</px:Timestamp>
+      </px:Quote>
+    </px:GetQuotesResponse>
+  </soap:Body>
+</soap:Envelope>

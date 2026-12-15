@@ -7,10 +7,14 @@
     "license": "MIT",
     "require": {
         "php": "^8.5",
+        "ext-curl": "*",
+        "ext-dom": "*",
         "ext-pdo_pgsql": "*",
         "ext-rdkafka": "*",
         "ext-redis": "*",
+        "ext-xmlwriter": "*",
         "brick/math": "^1.0",
+        "guzzlehttp/guzzle": "^8.7",
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4.5",
         "laravel/tinker": "^3.0"

@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\Pricing\PricingClient;
+use App\Services\Pricing\SoapPricingClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\Sanctum;
@@ -15,6 +17,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(PricingClient::class, SoapPricingClient::class);
+
         $this->app->bind(Conf::class, function (): Conf {
             $config = new Conf;
             $config->set('bootstrap.servers', config('kafka.brokers'));

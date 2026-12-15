@@ -255,6 +255,46 @@ is a refresh hint and has no durable delivery guarantee. Laravel reports
 broadcast failures separately so they do not interrupt other notifications
 or make a committed trade appear to fail.
 
+## SOAP pricing
+
+The brief supplies two SOAP responses and no live service. With
+`PRICING_ENDPOINT` blank, local and testing environments read the
+[Appendix A2 success fixture](resources/fixtures/pricing/get-quotes-success.xml).
+Other environments require an endpoint. To try the client in a shell, run
+
+```sh
+docker compose exec app php artisan tinker --execute='echo json_encode(app(App\Services\Pricing\PricingClient::class)->getQuotes(["EURUSD","XAUUSD"]), JSON_PRETTY_PRINT);'
+```
+
+`PricingClient::getQuotes()` returns an immutable `QuoteMap`. Look up a quote
+with `$quotes->get('EURUSD')`. A missing symbol returns `null`. Iteration
+preserves string symbols such as `0` and `000123`. The map always serializes
+as a JSON object, including when empty.
+
+Bid and ask remain decimal strings, including trailing zeros. The UTC
+timestamp comes from the source. Both sample quotes are dated
+`2026-11-30T09:15:02Z`. The positions API and
+trade consumers currently run independently of this client.
+
+Set `PRICING_ENDPOINT` to an HTTP(S) stub reachable from the app container to
+exercise the network path. The assumed SOAP 1.1 request uses one
+`px:GetQuotes` element with a `px:Symbol` for each distinct symbol, the
+namespace `urn:legacy-pricing:v1` and `SOAPAction: "urn:legacy-pricing:v1#GetQuotes"`.
+Confirm this format against the provider's WSDL before connecting a live service.
+
+The connection and total timeouts default to one and two seconds respectively
+(`PRICING_CONNECT_TIMEOUT` and `PRICING_TIMEOUT`). Each batch makes one attempt.
+Responses must be UTF-8 XML without a DTD and are limited to 256 KiB.
+The parser accepts an empty quote set and rejects unexpected text in place
+of quotes. A `PricingException` distinguishes SOAP faults
+(including HTTP 500), timeouts, other transport or HTTP errors, malformed or
+oversized responses, invalid symbols and configuration errors. To run just the
+pricing tests, including a temporary loopback HTTP server, use
+
+```sh
+docker compose exec app php artisan test --filter 'SoapPricingClient|QuoteResponseParser'
+```
+
 ## Configuration
 
 Only the app publishes a port, bound to loopback. To change it, edit `APP_PORT`
