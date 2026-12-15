@@ -1,29 +1,55 @@
 name: rostro
 
+x-php: &php
+    build:
+        context: ./docker
+        args:
+            APP_UID: ${APP_UID:-1000}
+    volumes:
+        - .:/app
+        - vendor:/app/vendor
+
 services:
     app:
-        build:
-            context: ./docker
-            args:
-                APP_UID: ${APP_UID:-1000}
+        <<: *php
         command: ["sh", "docker/start.sh"]
         ports:
             - "127.0.0.1:${APP_PORT:-8000}:8000"
-        volumes:
-            - .:/app
-            - vendor:/app/vendor
         depends_on:
             postgres:
                 condition: service_healthy
             redis:
                 condition: service_healthy
-            kafka:
-                condition: service_healthy
+            kafka-init:
+                condition: service_completed_successfully
         healthcheck:
             test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
             start_period: 3m
             start_interval: 3s
             interval: 30s
+            timeout: 5s
+
+    consumer:
+        <<: *php
+        command: ["php", "artisan", "trades:consume"]
+        deploy:
+            replicas: 2
+        restart: on-failure
+        stop_grace_period: 30s
+        dns_opt:
+            - timeout:1
+            - attempts:1
+        environment:
+            PGCONNECT_TIMEOUT: 5
+            PGOPTIONS: "-c lock_timeout=3s -c statement_timeout=10s"
+        depends_on:
+            app:
+                condition: service_healthy
+        healthcheck:
+            test: ["CMD", "php", "-r", "exit(time() - (int) @filemtime('/tmp/trade-consumer-ready') > 60 ? 1 : 0);"]
+            start_period: 1m
+            start_interval: 3s
+            interval: 15s
             timeout: 5s
 
     postgres:
@@ -62,6 +88,7 @@ services:
             KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
             KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
             KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+            KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
             KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
             KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
             KAFKA_LOG_DIRS: /var/lib/kafka/data
@@ -73,6 +100,15 @@ services:
             start_interval: 5s
             interval: 30s
             timeout: 10s
+
+    kafka-init:
+        image: apache/kafka:4.2.0
+        depends_on:
+            kafka:
+                condition: service_healthy
+        entrypoint: ["bash", "/init-topics.sh"]
+        volumes:
+            - ./docker/init-topics.sh:/init-topics.sh:ro
 
 volumes:
     vendor:

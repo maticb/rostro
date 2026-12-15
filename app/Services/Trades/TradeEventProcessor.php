@@ -14,9 +14,12 @@ final readonly class TradeEventProcessor
 
     public function process(?string $key, ?string $json): TradeEventResult
     {
-        $event = $this->validator->parse($key, $json);
+        return $this->apply($this->validator->parse($key, $json));
+    }
 
-        return DB::transaction(function () use ($event) {
+    public function apply(TradeEvent $event, ?int $partition = null, ?int $offset = null): TradeEventResult
+    {
+        return DB::transaction(function () use ($event, $partition, $offset) {
             // All writers for a login take the same lock, even before a position exists.
             $account = TradingAccount::where('login', $event->login)->lockForUpdate()->first();
             if (! $account || $account->currency !== $event->currency) {
@@ -42,7 +45,7 @@ final readonly class TradeEventProcessor
             } else {
                 $position = $account->positions()->where('position_id', $event->positionId)->first();
                 if (! $position) {
-                    $this->defer($account, $event);
+                    $this->defer($account, $event, $partition, $offset);
 
                     return TradeEventResult::Deferred;
                 }
@@ -100,13 +103,15 @@ final readonly class TradeEventProcessor
         }
     }
 
-    private function defer(TradingAccount $account, TradeEvent $event): void
+    private function defer(TradingAccount $account, TradeEvent $event, ?int $partition, ?int $offset): void
     {
         DB::table('pending_events')->insert([
             'event_id' => $event->id,
             'account_id' => $account->id,
             'position_id' => $event->positionId,
             'payload' => $event->toJson(),
+            'source_partition' => $partition,
+            'source_offset' => $offset,
         ]);
     }
 

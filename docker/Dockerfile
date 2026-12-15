@@ -7,6 +7,8 @@ RUN apt-get update \
     && docker-php-ext-enable redis rdkafka \
     && rm -rf /var/lib/apt/lists/* /tmp/pear
 
+RUN docker-php-ext-install pcntl
+
 COPY --from=composer/composer:2-bin /composer /usr/local/bin/composer
 
 WORKDIR /app

@@ -38,11 +38,17 @@ class InfrastructureTest extends TestCase
         }
     }
 
-    public function test_kafka_returns_broker_metadata(): void
+    public function test_kafka_has_the_trade_and_dead_letter_topics(): void
     {
         $producer = new Producer(app(Conf::class));
         $metadata = $producer->getMetadata(true, null, 5000);
 
         $this->assertNotEmpty($metadata->getBrokers());
+        $partitions = [];
+        foreach ($metadata->getTopics() as $topic) {
+            $partitions[$topic->getTopic()] = count($topic->getPartitions());
+        }
+        $this->assertGreaterThanOrEqual(2, $partitions['mt5.trade-events'] ?? 0);
+        $this->assertGreaterThanOrEqual(1, $partitions['mt5.trade-events.dlq'] ?? 0);
     }
 }
