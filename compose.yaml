@@ -5,6 +5,10 @@ x-php: &php
         context: ./docker
         args:
             APP_UID: ${APP_UID:-1000}
+    # Bound DNS waits when a dependency disappears from the Compose network.
+    dns_opt:
+        - timeout:1
+        - attempts:1
     volumes:
         - .:/app
         - vendor:/app/vendor
@@ -36,9 +40,6 @@ services:
             replicas: 2
         restart: on-failure
         stop_grace_period: 30s
-        dns_opt:
-            - timeout:1
-            - attempts:1
         environment:
             PGCONNECT_TIMEOUT: 5
             PGOPTIONS: "-c lock_timeout=3s -c statement_timeout=10s"

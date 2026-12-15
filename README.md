@@ -59,10 +59,10 @@ curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions"
 curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions?symbol=EURUSD"
 ```
 
-Successful responses wrap the result in `data`. Amounts, prices and volumes
-are decimal strings with eight fractional digits. The positions endpoint
-returns up to 100 open positions in ascending ticket order with an optional
-exact symbol match. If a response includes a top-level `next_after` string,
+Successful responses wrap the result in `data`. Account and position amounts,
+prices and volumes are decimal strings with eight fractional digits. The
+positions endpoint returns up to 100 open positions in ascending ticket order
+with an optional exact symbol match. If a response includes a top-level `next_after` string,
 pass it unchanged as `after` on the next request, keeping the same symbol
 filter. For example, a page ending at ticket 123 can be continued with
 `?symbol=EURUSD&after=123`. Stop when `next_after` is absent. Each page
@@ -75,6 +75,41 @@ bytes stays in PostgreSQL. The API returns `comment: null` and
 Errors contain `message`. Invalid credentials or tokens return 401. Missing
 accounts and accounts owned by another user both return 404. Validation
 failures return 422 with field-specific messages in `errors`.
+
+### Include quotes on a positions page
+
+Use the token and account ID from the example above to request display prices.
+
+```bash
+curl -fsS -H "Authorization: Bearer $token" "$api/accounts/$id/positions?include_quotes=1"
+```
+
+Omit `include_quotes` or set it to `0` to skip pricing. Only the query string
+can enable quotes. Laravel trims surrounding whitespace before validation.
+If the trimmed value is anything other than `0` or `1`, the API returns 422.
+Keep `include_quotes=1` on each page, alongside any `symbol` and `after` filters.
+
+The response keeps `data` and any `next_after` cursor and adds a top-level
+`quotes` object. Each distinct symbol on the authorised page appears once.
+An empty page returns `"quotes": {}`. For example, a page with one priced
+symbol and one missing from the feed might include this object.
+
+```json
+{
+  "EURUSD": {
+    "status": "available",
+    "bid": "1.08430",
+    "ask": "1.08434",
+    "timestamp": "2026-11-30T09:15:02.000000Z"
+  },
+  "GBPUSD": { "status": "unavailable" }
+}
+```
+
+Bid and ask preserve the source's decimal precision. A missing price, SOAP
+failure or Redis outage leaves positions readable with HTTP 200. Valid quotes
+remain visible and affected symbols have only `status: unavailable`. Quotes
+never change stored profit, balances or ledger entries.
 
 ## Simulate trades
 
@@ -273,8 +308,14 @@ as a JSON object, including when empty.
 
 Bid and ask remain decimal strings, including trailing zeros. The UTC
 timestamp comes from the source. Both sample quotes are dated
-`2026-11-30T09:15:02Z`. The positions API and trade consumers currently run
-independently of this client.
+`2026-11-30T09:15:02Z`. Only [opt-in positions reads](#include-quotes-on-a-positions-page)
+use the client. Trade consumers run independently of pricing.
+
+Each non-empty page requesting quotes logs `pricing.positions` with the
+requested, available and unavailable symbol counts, elapsed milliseconds and
+a failure category when applicable. Pricing exceptions log at warning level,
+ordinary results at debug level. The event omits account identifiers, symbols,
+prices and SOAP payloads.
 
 Set `PRICING_ENDPOINT` to an HTTP(S) stub reachable from the app container to
 exercise the network path. The assumed SOAP 1.1 request uses one
@@ -318,13 +359,18 @@ entry was malformed. If Redis cannot coordinate requests, the client reports
 a cache failure and avoids a surge of direct SOAP calls. It never substitutes
 a zero or an expired price.
 
+The pricing connection uses 250 ms Redis connect and read timeouts. DNS
+lookups can add time when a service disappears from the Compose network.
+The app and consumers allow one attempt with a one-second timeout per DNS
+lookup. A single request can require multiple lookups.
+
 The pricing tests use isolated keys in the real Redis cache database. Four
 independent PHP processes exercise simultaneous misses, overlapping batches
 and a failing upstream. A separate loopback test exercises the HTTP adapter.
 Run the pricing tests with
 
 ```sh
-docker compose exec app php artisan test --filter 'Pricing|QuoteResponseParser'
+docker compose exec app php artisan test --filter 'Pricing|QuoteResponseParser|PositionQuotes'
 ```
 
 ## Configuration

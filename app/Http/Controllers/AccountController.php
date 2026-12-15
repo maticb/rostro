@@ -6,6 +6,7 @@ use App\Http\Requests\PositionsRequest;
 use App\Http\Resources\AccountResource;
 use App\Http\Resources\PositionResource;
 use App\Models\TradingAccount;
+use App\Services\Pricing\PositionQuotes;
 use App\Services\Trades\TradeEvent;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -18,8 +19,11 @@ class AccountController extends Controller
         return new AccountResource($account);
     }
 
-    public function positions(PositionsRequest $request, TradingAccount $account): AnonymousResourceCollection
-    {
+    public function positions(
+        PositionsRequest $request,
+        TradingAccount $account,
+        PositionQuotes $quotes,
+    ): AnonymousResourceCollection {
         // Bound legacy comments in PostgreSQL before hydrating the page in PHP.
         $positions = $account->positions()->whereNull('closed_at')
             ->select(['position_id', 'symbol', 'side', 'volume', 'open_price', 'profit', 'opened_at'])
@@ -36,12 +40,16 @@ class AccountController extends Controller
         }
 
         $page = $positions->orderBy('position_id')->limit(self::PAGE_SIZE + 1)->get();
-        if ($page->count() <= self::PAGE_SIZE) {
-            return PositionResource::collection($page);
+        $additional = [];
+        if ($page->count() > self::PAGE_SIZE) {
+            $page->pop();
+            $additional['next_after'] = (string) $page->last()->position_id;
         }
 
-        $page->pop();
+        if ($request->validated('include_quotes') === '1') {
+            $additional['quotes'] = $quotes->forSymbols($page->pluck('symbol')->all());
+        }
 
-        return PositionResource::collection($page)->additional(['next_after' => (string) $page->last()->position_id]);
+        return PositionResource::collection($page)->additional($additional);
     }
 }
