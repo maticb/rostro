@@ -152,6 +152,19 @@ class AccountApiTest extends TradingTestCase
         }
     }
 
+    public function test_positions_only_use_query_parameters_for_symbol_and_cursor(): void
+    {
+        $this->login();
+        $url = "/api/accounts/{$this->primary->id}/positions";
+        $body = ['symbol' => 'XAUUSD', 'after' => '99887765'];
+
+        $this->json('GET', $url.'?symbol=EURUSD&after=1', $body)
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.symbol', 'EURUSD');
+        $this->json('GET', $url, $body)->assertOk()->assertJsonCount(2, 'data');
+        $this->json('GET', $url.'?symbol=%25&after=-1', $body)
+            ->assertUnprocessable()->assertJsonValidationErrors(['symbol', 'after']);
+    }
+
     public function test_positions_page_by_ticket_with_a_fixed_limit_owner_scope_and_symbol_filter(): void
     {
         $this->login();

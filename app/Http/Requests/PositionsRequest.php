@@ -8,8 +8,7 @@ class PositionsRequest extends FormRequest
 {
     public function validationData(): array
     {
-        // Only a query parameter can opt into pricing. Preserve existing filter inputs.
-        return $this->except('include_quotes') + $this->query->all();
+        return $this->query->all();
     }
 
     public function rules(): array
