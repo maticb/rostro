@@ -33,6 +33,7 @@ class SimulateTrades extends Command
             return self::INVALID;
         }
 
+        /** @var array<int, array{currency: string, email: string}> $accounts */
         $accounts = TradingAccount::join('users', 'users.id', '=', 'trading_accounts.user_id')
             ->whereIn('login', array_keys(TradeSimulator::ACCOUNTS))
             ->orderBy('login')->get(['login', 'currency', 'users.email'])

@@ -626,7 +626,16 @@ second terminal.
 docker compose exec app php artisan test
 ```
 
-The same command runs the JavaScript component tests in jsdom, including
+The [GitHub Actions workflow](.github/workflows/ci.yml) starts a fresh stack
+on pushes and pull requests, runs that suite, then checks the application,
+bootstrap files, configuration, database code and routes with Larastan at
+level 5. Run the same analysis locally with
+
+```sh
+docker compose exec app vendor/bin/phpstan analyse --memory-limit=512M
+```
+
+The Artisan test command also runs the JavaScript component tests in jsdom, including
 hostile comments, account changes, pagination, polling and rate-limit recovery.
 Run just those tests with `docker compose exec app npm test`. The real
 WebSocket and Kafka walkthrough above is a separate manual check.

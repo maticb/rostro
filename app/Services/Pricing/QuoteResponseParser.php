@@ -50,6 +50,7 @@ final class QuoteResponseParser
         }
 
         $quotes = [];
+        /** @var DOMElement $node */
         foreach ($nodes as $node) {
             $this->rejectText($node);
             $quotes[] = Quote::fromValues(

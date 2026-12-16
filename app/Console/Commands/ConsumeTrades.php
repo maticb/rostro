@@ -57,6 +57,7 @@ class ConsumeTrades extends Command
                     throw new RuntimeException('Kafka consumption failed', $message->err);
                 }
 
+                /** @var bool $stopping The signal handler can run during a poll. */
                 if (! $stopping && time() - $lastHeartbeat >= 5 && ($assignment = $consumer->getAssignment())) {
                     touch(self::READY);
                     $lastHeartbeat = time();

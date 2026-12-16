@@ -7,6 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property int $user_id
+ * @property int $login
+ * @property string $currency
+ * @property-read string $balance
+ */
 #[Fillable(['login', 'currency'])]
 class TradingAccount extends Model
 {
@@ -22,6 +28,7 @@ class TradingAccount extends Model
         return $this->belongsTo(User::class);
     }
 
+    /** @return HasMany<Position, $this> */
     public function positions(): HasMany
     {
         return $this->hasMany(Position::class, 'account_id');

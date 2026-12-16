@@ -5,6 +5,12 @@ namespace App\Http\Resources;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
+/**
+ * @property-read string $symbol
+ * @property-read int $trade_count
+ * @property-read string $total_volume
+ * @property-read string $realised_profit
+ */
 class PositionSummaryResource extends JsonResource
 {
     public function toArray(Request $request): array

@@ -35,8 +35,10 @@ class KafkaPublisher
         $destination = $this->producer->newTopic($topic);
         $destination->producev(RD_KAFKA_PARTITION_UA, 0, $payload, $key, $headers);
         $result = $this->producer->flush(11000);
-        if ($result !== RD_KAFKA_RESP_ERR_NO_ERROR || $this->deliveryError !== RD_KAFKA_RESP_ERR_NO_ERROR) {
-            $code = $result ?: ($this->deliveryError ?? RD_KAFKA_RESP_ERR__FAIL);
+        /** @var int|null $error The delivery callback runs during flush. */
+        $error = $this->deliveryError;
+        if ($result !== RD_KAFKA_RESP_ERR_NO_ERROR || $error !== RD_KAFKA_RESP_ERR_NO_ERROR) {
+            $code = $result ?: ($error ?? RD_KAFKA_RESP_ERR__FAIL);
             throw new RuntimeException('Kafka delivery was not acknowledged', $code);
         }
     }

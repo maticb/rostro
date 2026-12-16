@@ -5,6 +5,7 @@ namespace App\Services\Pricing;
 use App\Support\DemoEnvironment;
 use ErrorException;
 use Illuminate\Redis\Connections\Connection;
+use Illuminate\Redis\Connections\PhpRedisConnection;
 use Illuminate\Support\Facades\Redis;
 use RedisException;
 
@@ -116,7 +117,10 @@ final readonly class CachedPricingClient implements PricingClient
         return 'pricing:v1:{'.$feed.'}:'.$symbol;
     }
 
-    /** @param array<string, string> $owned Redis key to exact symbol */
+    /**
+     * @param  PhpRedisConnection  $redis
+     * @param  array<string, string>  $owned  Redis key to exact symbol
+     */
     private function refresh(Connection $redis, string $owner, array $owned, int $leaseSeconds): void
     {
         try {

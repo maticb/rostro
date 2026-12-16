@@ -19,6 +19,7 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
+    /** @return HasMany<TradingAccount, $this> */
     public function tradingAccounts(): HasMany
     {
         return $this->hasMany(TradingAccount::class);

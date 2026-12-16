@@ -1,0 +1,34 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Start the stack
+        run: APP_UID=$(id -u) docker compose up --build --wait --wait-timeout 300
+
+      - name: Run Laravel and widget tests
+        run: docker compose exec -T app php artisan test
+
+      - name: Analyse application code with Larastan
+        run: docker compose exec -T app vendor/bin/phpstan analyse --memory-limit=512M --no-progress
+
+      - name: Show service diagnostics
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=100
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes

@@ -16,7 +16,7 @@ class LoginController extends Controller
     {
         $user = User::where('email', $request->validated('email'))->first();
 
-        $valid = Hash::check($request->validated('password'), $user?->password ?? self::DUMMY_HASH);
+        $valid = Hash::check($request->validated('password'), $user->password ?? self::DUMMY_HASH);
         abort_unless($user && $valid, 401);
 
         return response()->json(['data' => [
