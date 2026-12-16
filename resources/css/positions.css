@@ -1,0 +1,74 @@
+trade-positions {
+    display: block;
+    font-variant-numeric: tabular-nums;
+    --teal: #006e60;
+    --border: #dce5e4;
+    --muted: #587074;
+
+    .notice:empty { display: none }
+    .toolbar, .book footer, .book nav, .connection { display: flex; align-items: center }
+    .book footer { justify-content: space-between }
+    .toolbar form { position: relative }
+    .toolbar form button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 7px; border: none; color: var(--muted) }
+    td small, th small { display: block; color: var(--muted); font-size: 12px; font-weight: 450 }
+    .balance { position: relative; overflow: hidden; background: radial-gradient(ellipse at 82% 25%, #036c62, transparent 70%), #062e31; color: white; isolation: isolate }
+    .balance::after { position: absolute; inset: 0; background: url(../images/waves.svg) center / cover no-repeat; z-index: -1 }
+    .connection { gap: 10px }
+    .connection::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #83f5c2; box-shadow: 0 0 0 4px #81fed624 }
+    .balance { padding: 33px 40px; margin: 38px 0 30px; border-radius: 18px }
+    .balance::after { content: ''; left: 30%; mask-image: linear-gradient(to right, transparent, black 65%); background-position: center 46% }
+    .balance-label { color: #cee9e4; font-weight: 500 }
+    .balance-amount { margin: 2px 0 17px; line-height: 1.32; overflow-wrap: anywhere }
+    .balance-amount strong { font-size: clamp(32px, 4vw, 48px); font-weight: 560; letter-spacing: -.04em }
+    .balance-amount span { color: #b7d9d3; font-size: 18px; margin-left: 6px }
+    .connection { font-size: 13px; color: #def2ed; margin-left: 4px }
+    .connection:not(.live)::before { background: #ffd883; box-shadow: 0 0 0 4px #ffd88320 }
+    .book { background: white; border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 3px 8px #18312d05; overflow: hidden }
+    .toolbar { padding: 23px 26px; gap: 12px }
+    .toolbar h1 { font-size: 22px; font-weight: 660; letter-spacing: -.035em; margin-right: auto }
+    .count:not(:empty) { font-size: 14px; margin-left: 5px; background: #e6f4f0; border-radius: 20px; color: var(--teal); padding: 2px 9px; vertical-align: 2px }
+    .toolbar input { padding-right: 44px; height: 40px; width: 210px; font-size: 14px }
+    .refresh { padding: 9px }
+    table { width: 100%; border-collapse: collapse; font-size: 14px }
+    td, th { text-align: left; padding: 20px 12px; border-top: 1px solid #e6edec; font-weight: 520; overflow-wrap: anywhere }
+    tr > :first-child { padding-left: 26px }
+    tr > :last-child { padding-right: 26px; text-align: right }
+    thead th { background: #f6f9f9; color: var(--muted); font-size: 13px; padding-block: 12px; font-weight: 540 }
+    tbody th { font-size: 15px; font-weight: 700 }
+    td small, th small { margin-top: 3px }
+    .buy, .sell { font-weight: 640; border-radius: 6px; font-size: 13px; padding: 4px 10px; background: #ddf7ef }
+    .buy, .gain { color: #007354 }
+    .sell { background: #ffe9e8 }
+    .sell, .loss { color: #b23f42 }
+    .comment, .muted, .updated { color: var(--muted); font-weight: 430 }
+    .comment { width: 20%; white-space: pre-wrap; unicode-bidi: plaintext }
+    .notice { padding: 35px 20px; text-align: center; border-top: 1px solid var(--border) }
+    .book footer { border-top: 1px solid var(--border); padding: 14px 26px; font-size: 13px; gap: 10px; flex-wrap: wrap }
+    .book nav { gap: 12px }
+
+    @media (max-width: 900px) {
+        .balance { margin: 23px 0; padding: 26px }
+        .toolbar { padding: 18px; flex-wrap: wrap }
+        .toolbar h1 { font-size: 20px }
+        table, tbody, tr { display: block }
+        thead { position: absolute; width: 1px; height: 1px; clip-path: inset(100%); overflow: hidden }
+        tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 20px; border-top: 1px solid var(--border) }
+        tbody :is(td, th, tr > :first-child, tr > :last-child) { padding: 0; border: 0; text-align: left }
+        tbody td:nth-child(2) { justify-self: end }
+        tbody td::before { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px }
+        tbody td:nth-child(3)::before { content: "Lots" }
+        tbody td:nth-child(4)::before { content: "Open price" }
+        tbody td:nth-child(5)::before { content: "Bid / Ask" }
+        tbody td:nth-child(6)::before { content: "Comment" }
+        tbody td:nth-child(7)::before { content: "Profit" }
+        tbody .comment { width: 100%; grid-column: span 2; order: 1 }
+        .book footer { padding-inline: 18px }
+    }
+
+    @media (max-width: 560px) {
+        .toolbar h1 { width: 100% }
+        .toolbar form { flex: 1 }
+        .toolbar input { width: 100% }
+        .balance::after { opacity: .48 }
+    }
+}

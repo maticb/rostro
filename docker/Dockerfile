@@ -1,4 +1,5 @@
-FROM php:8.5-cli-trixie
+FROM node:24-trixie-slim AS node
+FROM php:8.5-cli-trixie AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev librdkafka-dev unzip \
@@ -17,4 +18,13 @@ ARG APP_UID=1000
 RUN useradd --create-home --uid "$APP_UID" laravel \
     && mkdir vendor && chown laravel:laravel vendor
 
+USER laravel
+
+FROM runtime AS web
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+USER root
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && mkdir node_modules && chown laravel:laravel node_modules
 USER laravel

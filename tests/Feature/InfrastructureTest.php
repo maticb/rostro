@@ -10,9 +10,33 @@ use Tests\TestCase;
 
 class InfrastructureTest extends TestCase
 {
-    public function test_laravel_serves_the_welcome_and_health_pages(): void
+    public function test_portal_uses_the_local_build_even_with_a_vite_hot_marker(): void
     {
-        $this->get('/')->assertOk();
+        $public = sys_get_temp_dir().'/portal-'.bin2hex(random_bytes(8));
+        mkdir($public, 0700);
+        $build = public_path('build');
+        try {
+            symlink($build, "$public/build");
+            file_put_contents("$public/hot", 'http://localhost:5173');
+            $this->app->usePublicPath($public);
+
+            $response = $this->get('/')->assertOk()->assertDontSee('localhost:5173')
+                ->assertSee('/build/assets/app-')->assertDontSee('@vite/client');
+            $this->assertStringNotContainsString('5173', $response->headers->get('Content-Security-Policy'));
+        } finally {
+            unlink("$public/hot");
+            unlink("$public/build");
+            rmdir($public);
+        }
+    }
+
+    public function test_laravel_serves_the_portal_and_health_pages(): void
+    {
+        $this->get('/')->assertOk()->assertSee('<trade-positions>', false)
+            ->assertSee('alice@example.test')->assertDontSee(config('broadcasting.connections.reverb.secret'))
+            ->assertHeader('Content-Security-Policy');
+        config(['app.env' => 'production']);
+        $this->get('/')->assertOk()->assertDontSee('alice@example.test')->assertDontSee('value="password"', false);
         $this->get('/up')->assertOk();
     }
 

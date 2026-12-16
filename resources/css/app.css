@@ -1,9 +1,84 @@
-@import 'tailwindcss';
+@import '@fontsource-variable/dm-sans/index.css';
+@import './positions.css';
 
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
+:root {
+    font: 15px/1.5 'DM Sans Variable', system-ui, sans-serif;
+    color: #122f31;
+    background: #f5f8f8;
+    --teal: #006e60;
+    --border: #dce5e4;
+    --muted: #587074;
+}
+* { box-sizing: border-box }
+body, h1, p { margin: 0 }
+[hidden], [role=alert]:empty { display: none !important }
+button, select, input { color: inherit; font: inherit; border: 1px solid var(--border); border-radius: 9px; background: white }
+button, select { font-weight: 600; cursor: pointer }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 9px 14px }
+button:hover:not(:disabled) { background: #edf6f3 }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 3px solid #10ab8a; outline-offset: 3px }
+input { padding: 0 15px; min-width: 0 }
+input:focus { border-color: var(--teal) }
+button svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.wrap { max-width: 1240px; margin: auto; padding: 0 36px }
+header { background: white; border-bottom: 1px solid var(--border) }
+header .wrap, .brand, #session, #session label { display: flex; align-items: center }
+header .wrap { justify-content: space-between }
+header .wrap { height: 80px }
+.brand { font-weight: 780; letter-spacing: -.055em; font-size: 24px; gap: 9px }
+.brand svg { width: 34px }
+#session, #session label { gap: 14px; font-size: 14px }
+#session label { color: var(--muted) }
+#session select { padding: 9px 24px 9px 12px; color: #122f31 }
+#logout { border-color: transparent; gap: 7px; color: #405b5b }
 
-@theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+body:has(#login:not([hidden])) { background: white }
+body:has(#login:not([hidden])) header { border: 0 }
+#login { max-width: 1240px; margin: 0 auto; padding: 14px 36px 36px; display: grid; grid-template-columns: 1fr 1.05fr; gap: 5%; min-height: min(840px, 100svh - 80px) }
+#login form { width: min(100%, 380px); margin: auto; padding: 40px 0 }
+#login h1 { font-size: 38px; line-height: 1.25; letter-spacing: -.05em; font-weight: 680 }
+#login p { color: var(--muted); font-size: 16px; margin: 8px 0 32px }
+#login label { display: block; font-size: 14px; font-weight: 620; margin: 18px 0 7px }
+#login input { width: 100%; height: 49px; border-color: #cdd9d7 }
+.password { position: relative }
+.password input { padding-right: 50px }
+#reveal { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 7px; border: none; color: var(--muted) }
+#reveal[aria-pressed=true] { color: var(--teal); background: #dbf6ed }
+#login [role=alert] { color: #ab3434; margin: 14px 0 0; font-size: 14px }
+.primary { background: var(--teal); border: none; color: white; font-size: 16px; width: 100%; padding: 14px; margin-top: 24px }
+.primary:hover:not(:disabled) { background: #00544b }
+fieldset { border: none; border-top: 1px solid var(--border); margin: 34px 0 0; padding: 18px 0 0; display: flex; gap: 12px; min-width: 0 }
+legend { margin: auto; padding: 0 12px; font-size: 13px; font-weight: 560; color: var(--muted) }
+fieldset button { flex: 1; display: grid; grid-template-columns: auto auto; justify-content: start; text-align: left; gap: 0 11px; padding: 11px 15px }
+fieldset button[aria-pressed=true] { background: #f0faf6; border-color: #00846b }
+fieldset span { grid-row: span 2; background: #c3f0e2; color: #04634e; width: 33px; border-radius: 50%; text-align: center; line-height: 33px }
+fieldset button + button span { color: #465f92; background: #e2eafe }
+fieldset small { display: block; color: var(--muted); font-size: 12px; font-weight: 450 }
+aside { position: relative; overflow: hidden; background: radial-gradient(ellipse at 82% 25%, #036c62, transparent 70%), #062e31; color: white; isolation: isolate }
+aside { border-radius: 26px; padding: clamp(32px, 3.8vw, 58px); display: flex; flex-direction: column; justify-content: space-between }
+.art { position: absolute; inset: 0; background: url(../images/waves.svg) center / cover no-repeat; z-index: -1 }
+.art { inset: 1% 0 6%; mask-image: linear-gradient(transparent, black 24%, black 70%, transparent) }
+.caption { display: flex; align-items: center; gap: 10px }
+.caption { letter-spacing: .14em; text-transform: uppercase; font-weight: 600; font-size: 12px; color: #c3f5e5 }
+.caption i { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #83f5c2; box-shadow: 0 0 0 4px #81fed624 }
+.slogan { font-size: clamp(38px, 4vw, 60px); line-height: 1.07; letter-spacing: -.052em; font-weight: 540 }
+
+.footnote { color: var(--muted); font-size: 13px; margin: 14px 0 30px }
+@media (max-width: 900px) {
+    #login { display: block }
+    aside { display: none }
+    .wrap, #login { padding-inline: 20px }
+    #session label { font-size: 0; gap: 0 }
+    #session select { font-size: 14px; padding-right: 10px }
+}
+@media (max-width: 560px) {
+    header .wrap { height: 70px }
+    .brand { font-size: 20px; gap: 5px }
+    .brand svg { width: 27px }
+    #session { gap: 5px }
+    #logout { font-size: 0; gap: 0; padding: 8px }
+    #login form { padding: 8vh 0 24px }
+    #login h1 { font-size: 32px }
+    fieldset button { padding: 10px; gap: 0 7px }
 }

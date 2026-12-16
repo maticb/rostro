@@ -9,6 +9,7 @@ use App\Services\Pricing\SoapPricingClient;
 use App\Support\Operations;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\Sanctum;
 use RdKafka\Conf;
@@ -51,6 +52,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // The portal's CSP allows only same-origin bundles, even with a stale public/hot.
+        Vite::useHotFile('');
+
         // Also covers a deferred close settled by a later open, after the database commits.
         Event::listen(PositionUpdated::class, function (PositionUpdated $update) {
             Operations::log('trade.applied', ['correlation_id' => $update->eventId]);

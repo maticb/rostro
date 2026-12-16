@@ -1,8 +1,8 @@
 # TradeLedger
 
 TradeLedger exposes account balances and open positions through a Laravel 13
-API. The local stack runs PHP 8.5, PostgreSQL 16, Redis 7 and a single Apache
-Kafka 4.2 KRaft broker.
+API and a live positions portal. The local stack runs PHP 8.5, PostgreSQL 16,
+Redis 7, Laravel Reverb and a single Apache Kafka 4.2 KRaft broker.
 
 ## Start locally
 
@@ -12,9 +12,10 @@ From the repository root with Docker and a recent Compose plugin installed, run
 docker compose up
 ```
 
-The first run needs internet access to build PHP and install the locked Composer
-dependencies. The app copies `.env.example` to `.env` if missing and generates
-a key if `APP_KEY` is blank. After the other services are healthy, it runs
+The first run needs internet access to build the images and install the locked
+Composer and npm dependencies. The app creates `.env` from `.env.example` if
+missing, generates the local app key and Reverb signing secret if needed,
+and builds the portal with Vite. After the other services are healthy, it runs
 pending migrations and seeds demo accounts before serving requests. Both
 the configured and runtime environments must be `local` or `testing` for
 demo seeding. Repeat starts preserve existing balances, positions and tokens.
@@ -25,12 +26,49 @@ Fresh accounts use ticket `99887765` for the EURUSD fixtures, leaving
 original ticket numbers. If that ticket is already in use for the same
 login, use an unused ticket and a fresh event UUID for a new trade.
 
-Open [the Laravel welcome page](http://127.0.0.1:8000/) or
+Open [the client portal](http://localhost:8000/) or
 [the health endpoint](http://127.0.0.1:8000/up). For background startup with a
 readiness check, use `docker compose up -d --wait`. Run `docker compose ps -a`
-to check the app, PostgreSQL, Redis, Kafka and two trade consumers. The
+to check the app, PostgreSQL, Redis, Kafka, Reverb and two trade consumers. The
 one-time `kafka-init` container creates both topics and exits with status 0.
 Use `docker compose logs app consumer` to inspect startup and processing.
+
+## Watch a trade
+
+On the [sign-in page](http://localhost:8000/), choose Alice and sign in
+with the prefilled local demo credentials. Select MT5 account `5012345`.
+When **Live updates** appears, run this once in another terminal.
+
+```sh
+docker compose exec app php artisan trades:simulate --count=1
+```
+
+This leaves one more open position on Alice's first account. To try the
+fallback, run `docker compose stop reverb`, wait for **Polling every 5s**,
+and repeat the command. Run `docker compose start reverb` to restore live
+updates. The client resubscribes and rereads the account. Each run changes
+the local demo data.
+
+Enter an exact symbol such as `EURUSD` and press Enter. Clear the field to
+show all symbols. The count is for the current page, with `+` if another
+page exists. Profit comes from the terminal. The bid and ask have their own
+source timestamp and use the sample SOAP feed by default.
+
+The [Web Component](resources/js/positions.js) uses the same REST endpoints
+as the examples below. It accepts a session property with `accountId`, `token`
+and an optional [subscription function](resources/js/reverb.js). Only a
+successful private subscription enables live mode. Events trigger a fresh
+read, with a 1.5-second minimum between refreshes and a 30-second recheck
+for missed events. The balance and positions are separate reads and can
+briefly straddle a trade. A failed refresh marks the view as stale.
+
+The browser keeps its token in memory. **Sign out** calls `POST /api/logout`
+to revoke it. Closing the tab alone does not revoke a token. The portal
+loads scripts and fonts locally. After editing frontend sources, run
+`docker compose exec app npm run build` and reload the page. During development
+use `docker compose exec app npm run dev` to rebuild on save. Reload the page
+after a rebuild. Both modes use same-origin assets and ignore `public/hot`.
+See the [incremental jQuery migration plan](docs/frontend-migration.md).
 
 ## Try the account API
 
@@ -82,7 +120,7 @@ failures return 422 with field-specific messages in `errors`.
 | --- | ---: | --- |
 | `POST /api/login` | 12 | Source IP, including invalid attempts |
 | `GET /api/accounts/{account}/summary` | 30 | Authenticated user across tokens and accounts |
-| Account details and open positions | 120 combined | Authenticated user across tokens and accounts |
+| Account details, open positions and private channel authorisation | 120 combined | Authenticated user across tokens and accounts |
 
 Each budget resets on the minute. A rejected request returns HTTP 429 with
 `{"message":"Too Many Requests"}`. Wait at least `Retry-After` seconds before
@@ -97,6 +135,11 @@ routes authenticate first, then count requests before looking up the account.
 Failed bearer authentication never reaches the user quota. For a public
 deployment, rate-limit unauthenticated traffic at the edge, configure trusted
 proxies explicitly and allow for bursts across minute boundaries.
+
+`POST /api/broadcasting/auth` accepts a socket ID and a channel named
+`private-accounts.{id}` with a Sanctum bearer token. It applies the account
+view policy before signing. Missing and foreign accounts both return 403 for
+subscriptions. Sign-out remains available even after the read limit is hit.
 
 API responses include a server-generated `X-Request-ID`,
 `Cache-Control: private, no-store`, `nosniff`, a no-referrer policy and a policy blocking
@@ -416,7 +459,8 @@ cannot roll back the open or prevent another valid candidate from settling.
 Invalid messages and conflicting transitions raise `InvalidTradeEvent`.
 Database failures propagate to the caller. Each applied event dispatches
 `PositionUpdated` after commit to the private `accounts.{id}` channel with
-identifiers only. Local broadcasting uses the log driver. The notification
+identifiers only. The consumer sends directly to Reverb after commit with a
+one-second HTTP timeout. No separate queue worker is required. The notification
 is a refresh hint and has no durable delivery guarantee. Laravel reports
 broadcast failures separately so they do not interrupt other notifications
 or make a committed trade appear to fail.
@@ -506,8 +550,9 @@ docker compose exec app php artisan test --filter 'Pricing|QuoteResponseParser|P
 
 ## Configuration
 
-Only the app publishes a port, bound to loopback. To change it, edit `APP_PORT`
-in `.env` and run `docker compose up` again. To set options before first boot,
+The app and Reverb bind to loopback. To change their ports, edit `APP_PORT`
+and `REVERB_PUBLIC_PORT` in `.env` and run `docker compose up` again. Reverb
+allows browser origins on `localhost` and `127.0.0.1`. To set options before first boot,
 copy `.env.example` to `.env` first. On Linux, if the checkout owner has a UID
 other than 1000, set `APP_UID` to that UID before building.
 
@@ -516,6 +561,7 @@ other than 1000, set `APP_UID` to that UID before building.
 | PostgreSQL | `postgres:5432` | `DB_CONNECTION=pgsql` and `DB_*` in `.env` |
 | Redis | `redis:6379` | `REDIS_HOST`, `CACHE_STORE=redis` and `QUEUE_CONNECTION=redis` |
 | Kafka | `kafka:9092` | `KAFKA_BROKERS` in `config/kafka.php` |
+| Reverb | `reverb:8080` | Browser port `REVERB_PUBLIC_PORT=8080`, signing secret in `.env` |
 
 PostgreSQL takes its initial database, username and password from the three
 `DB_*` values in Compose, all defaulting to `rostro` for local use. Changing these
@@ -524,7 +570,8 @@ Laravel resolves a fresh `RdKafka\Conf` with the configured bootstrap servers fo
 each client. The broker uses plaintext on the Compose network.
 
 The PHP image builds from `docker/`. Compose runs `docker/start.sh` from the
-mounted checkout and keeps Composer dependencies in a named volume. Use
+mounted checkout and keeps Composer and npm dependencies in named volumes.
+The app image includes Node 24 for the build and widget tests. Use
 `docker compose up --build` after changing the Dockerfile. `docker compose down`
 stops the stack and retains named volumes.
 
@@ -537,9 +584,14 @@ second terminal.
 docker compose exec app php artisan test
 ```
 
+The same command runs the JavaScript component tests in jsdom, including
+hostile comments, account changes, pagination, polling and rate-limit recovery.
+Run just those tests with `docker compose exec app npm test`. The real
+WebSocket and Kafka walkthrough above is a separate manual check.
+
 The tests cover authentication, account ownership, position filtering,
 decimal precision, database constraints and ledger integrity. Infrastructure
-checks cover the welcome and health routes, Redis and Kafka. PostgreSQL creates
+checks cover the portal and health routes, Redis and Kafka. PostgreSQL creates
 a separate `rostro_testing` database on a fresh volume. PHPUnit connects to
 that database. The Redis check removes its temporary key. Kafka tests inspect
 real topic metadata and use simulated delivery and offset failures to avoid
