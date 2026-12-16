@@ -11,7 +11,6 @@ final readonly class PositionUpdated implements ShouldBroadcastNow, ShouldDispat
 {
     public function __construct(
         public int $accountId,
-        public ?int $positionId,
         public string $eventId,
     ) {}
 
@@ -22,10 +21,7 @@ final readonly class PositionUpdated implements ShouldBroadcastNow, ShouldDispat
 
     public function broadcastWith(): array
     {
-        return [
-            'account_id' => $this->accountId,
-            'position_id' => $this->positionId,
-            'event_id' => $this->eventId,
-        ];
+        // The channel is scoped to the account. Clients re-read through the authorised API.
+        return [];
     }
 }

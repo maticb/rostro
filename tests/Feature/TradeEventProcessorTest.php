@@ -63,11 +63,7 @@ class TradeEventProcessorTest extends TradingTestCase
         $this->assertSame('2026-11-30T09:15:02.123457Z', $position->closed_at->toISOString());
         $this->assertSame([$open['event_id'], $close['event_id']], array_column($this->updates, 'eventId'));
         $this->assertSame('private-accounts.'.$this->primary->id, $this->updates[1]->broadcastOn()->name);
-        $this->assertSame([
-            'account_id' => $this->primary->id,
-            'position_id' => 456,
-            'event_id' => $close['event_id'],
-        ], $this->updates[1]->broadcastWith());
+        $this->assertSame([], $this->updates[1]->broadcastWith());
         $this->assertDatabaseHas('ledger_entries', ['event_id' => $close['event_id'], 'comment' => 'Closed']);
         $this->assertDatabaseCount('processed_events', 2);
     }
@@ -206,7 +202,7 @@ class TradeEventProcessorTest extends TradingTestCase
 
             public function broadcast(array $channels, $event, array $payload = []): void
             {
-                $this->attempts[] = $payload['event_id'];
+                $this->attempts[] = $payload;
                 throw new RuntimeException('Simulated broadcast failure');
             }
         };
@@ -219,7 +215,8 @@ class TradeEventProcessorTest extends TradingTestCase
         $this->assertSame(TradeEventResult::Applied, $this->process($open));
         $this->assertSame(TradeEventResult::Duplicate, $this->process($open));
         $this->assertSame(TradeEventResult::Duplicate, $this->process($close));
-        $this->assertSame([$open['event_id'], $close['event_id']], $broadcaster->attempts);
+        $this->assertSame([['socket' => null], ['socket' => null]], $broadcaster->attempts);
+        $this->assertSame([$open['event_id'], $close['event_id']], array_column($this->updates, 'eventId'));
         Exceptions::assertReported(RuntimeException::class);
         Exceptions::assertReportedCount(2);
         $this->assertSame(2, $this->primary->ledgerEntries()->count());
@@ -236,7 +233,7 @@ class TradeEventProcessorTest extends TradingTestCase
         $this->assertReconciled('9999.80000001');
         $this->assertSame(2, $this->primary->positions()->count());
         $this->assertCount(2, $this->updates);
-        $this->assertNull($this->updates[0]->positionId);
+        $this->assertSame([], $this->updates[0]->broadcastWith());
     }
 
     public function test_outer_rollback_preserves_the_pending_close_and_discards_both_broadcasts(): void

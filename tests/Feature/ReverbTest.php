@@ -7,11 +7,24 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Support\Facades\Process;
+use Laravel\Reverb\Connection;
+use Laravel\Reverb\Contracts\ApplicationProvider;
+use Laravel\Reverb\Contracts\WebSocketConnection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ReverbTest extends TestCase
 {
+    public function test_a_socket_cannot_mix_account_subscriptions_from_different_sessions(): void
+    {
+        $application = app(ApplicationProvider::class)->findById('tradeledger');
+        $socket = new Connection($this->createStub(WebSocketConnection::class), $application, 'http://localhost');
+        $socket->addChannel('private-accounts.1');
+        $this->assertFalse($socket->canSubscribeTo('private-accounts.2'));
+        $socket->removeChannel('private-accounts.1');
+        $this->assertTrue($socket->canSubscribeTo('private-accounts.2'));
+    }
+
     public function test_broadcast_post_has_bounded_connection_and_total_timeouts(): void
     {
         $handler = new MockHandler([new Response(200, [], '{}')]);

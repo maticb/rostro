@@ -3,6 +3,7 @@
 namespace App\Services\Pricing;
 
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 final readonly class PositionQuotes
 {
@@ -44,13 +45,17 @@ final readonly class PositionQuotes
             ];
         }
 
-        Log::log($failure === null ? 'debug' : 'warning', 'pricing.positions', [
-            'requested' => count($symbols),
-            'available' => $available,
-            'unavailable' => count($symbols) - $available,
-            'failure' => $failure?->name,
-            'duration_ms' => intdiv(hrtime(true) - $start, 1_000_000),
-        ]);
+        try {
+            Log::log($failure === null ? 'debug' : 'warning', 'pricing.positions', [
+                'requested' => count($symbols),
+                'available' => $available,
+                'unavailable' => count($symbols) - $available,
+                'failure' => $failure?->name,
+                'duration_ms' => intdiv(hrtime(true) - $start, 1_000_000),
+            ]);
+        } catch (Throwable) {
+            error_log('Unable to write the pricing log.');
+        }
 
         // A page containing only symbol "0" must also serialize as a JSON object.
         return (object) $result;

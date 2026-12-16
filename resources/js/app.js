@@ -39,9 +39,7 @@ form.addEventListener('input', () => {
 
 function selectAccount() {
     positions.session = accounts.value ? { accountId: accounts.value, token, subscribe } : null;
-    workspace.querySelector('.footnote').textContent = accounts.value
-        ? 'Profit is reported by the trading terminal. Bid and ask prices are for display only.'
-        : 'No trading accounts are linked to this profile.';
+    workspace.querySelector(':scope > .footnote').hidden = Boolean(accounts.value);
 }
 
 accounts.addEventListener('change', selectAccount);

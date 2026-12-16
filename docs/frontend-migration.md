@@ -10,7 +10,8 @@ enforce account ownership on the server and make its timer cancellable.
 Keep the old endpoint available for cached pages. Compare both views using
 the same trades, including negative profit, long comments, empty accounts
 and tickets beyond JavaScript’s safe integer range. Agree with the trading
-team on the meaning of profit. This widget displays the terminal value.
+team on the meaning of profit. This feed reports realised profit at close.
+Open positions show zero realised profit. Unrealised P/L is unavailable.
 
 ## Switch one mount point
 

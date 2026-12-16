@@ -53,6 +53,10 @@ final class TradeEventValidator
             throw new InvalidTradeEvent('Expected an event_id UUID');
         }
 
+        if ($this->memberCount($json) !== count($data)) {
+            throw new InvalidTradeEvent('Duplicate top-level field');
+        }
+
         $type = $data['event_type'] ?? null;
         if (! in_array($type, [TradeEvent::OPENED, TradeEvent::CLOSED, TradeEvent::ADJUSTED], true)) {
             throw new InvalidTradeEvent('Unknown event_type');
@@ -109,6 +113,32 @@ final class TradeEventValidator
             strtolower($data['event_id']), $type, $time, $login, $currency,
             $profit, $comment, $positionId, $symbol, $side, $volume, $price,
         );
+    }
+
+    // json_decode validates syntax but collapses repeated keys, including escaped equivalents.
+    // Each top-level member in the original object has one colon outside strings and nested values.
+    private function memberCount(string $json): int
+    {
+        $count = $depth = 0;
+        $quoted = false;
+        for ($i = 0, $length = strlen($json); $i < $length; $i++) {
+            $char = $json[$i];
+            if ($char === '"') {
+                $quoted = ! $quoted;
+            } elseif ($quoted) {
+                if ($char === '\\') {
+                    $i++;
+                }
+            } elseif ($char === '{' || $char === '[') {
+                $depth++;
+            } elseif ($char === '}' || $char === ']') {
+                $depth--;
+            } elseif ($char === ':' && $depth === 1) {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     private function decimal(string $field, mixed $value): string

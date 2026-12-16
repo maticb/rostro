@@ -51,8 +51,11 @@ the local demo data.
 
 Enter an exact symbol such as `EURUSD` and press Enter. Clear the field to
 show all symbols. The count is for the current page, with `+` if another
-page exists. Profit comes from the terminal. The bid and ask have their own
-source timestamp and use the sample SOAP feed by default.
+page exists. Automatic updates keep the selected page. Refresh returns to
+page one and keeps the applied symbol filter. Realised profit is zero while
+a position is open. The bridge reports it at close. Unrealised profit and
+loss are unavailable. Bid and ask have their own source timestamp and use
+the sample SOAP feed by default.
 
 The [Web Component](resources/js/positions.js) uses the same REST endpoints
 as the examples below. It accepts a session property with `accountId`, `token`
@@ -63,7 +66,11 @@ for missed events. The balance and positions are separate reads and can
 briefly straddle a trade. A failed refresh marks the view as stale.
 
 The browser keeps its token in memory. **Sign out** calls `POST /api/logout`
-to revoke it. Closing the tab alone does not revoke a token. The portal
+to revoke it. The server then asks Reverb to disconnect sockets for that
+token only. This disconnect is best effort. If it fails, or a previously
+signed subscription joins late, a socket may still observe update timing.
+Account reads and new authorisations always require a valid token.
+Closing the tab alone does not revoke a token. The portal
 loads scripts and fonts locally. After editing frontend sources, run
 `docker compose exec app npm run build` and reload the page. During development
 use `docker compose exec app npm run dev` to rebuild on save. Reload the page
@@ -125,7 +132,9 @@ failures return 422 with field-specific messages in `errors`.
 Each budget resets on the minute. A rejected request returns HTTP 429 with
 `{"message":"Too Many Requests"}`. Wait at least `Retry-After` seconds before
 retrying. The `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`
-headers show the budget, remaining slots and Unix reset time.
+headers show the budget, remaining slots and Unix reset time. The widget
+shares the longest read deadline with channel authorisation and carries it
+across account switches within the current sign-in.
 
 The [limiter](app/Http/Middleware/LimitApiRequests.php) reserves a slot in
 one PostgreSQL statement. Concurrent callers share the counter even when
@@ -138,7 +147,11 @@ proxies explicitly and allow for bursts across minute boundaries.
 
 `POST /api/broadcasting/auth` accepts a socket ID and a channel named
 `private-accounts.{id}` with a Sanctum bearer token. It applies the account
-view policy before signing. Missing and foreign accounts both return 403 for
+view policy before signing. Pass both `auth` and `channel_data` to Reverb.
+The signed metadata contains an opaque per-token identifier for disconnects.
+Each socket supports one channel at a time. The portal disconnects before
+switching accounts. Use separate sockets for simultaneous subscriptions.
+Missing and foreign accounts both return 403 for
 subscriptions. Sign-out remains available even after the read limit is hit.
 
 API responses include a server-generated `X-Request-ID`,
@@ -269,8 +282,8 @@ docker compose exec app php artisan trades:simulate --count=500
 
 `--count` is the total number of Kafka records and defaults to 500. Both
 the configured application environment and the Artisan runtime must be
-`local` or `testing`. The command checks all three seeded logins and their
-currencies before connecting to Kafka.
+`local` or `testing`. The command checks all three seeded logins, their
+owners' email addresses and their currencies before connecting to Kafka.
 
 The 500-record run sends 235 opens, 225 closes, 10 balance adjustments,
 25 exact replays of closes and 5 malformed JSON messages. Of the 225 closes,
@@ -387,6 +400,8 @@ validated close, rejection reason and source coordinates in the same
 transaction as the open. The worker commits the open's offset before
 handling those rejections. Every five seconds, including idle polls, workers
 check their assigned partitions for up to four undelivered rejections.
+They rotate through partitions, taking the earliest outstanding offset in
+each before returning to a busy partition. Offsets are local to a partition.
 A transient recovery query failure postpones delivery until a later sweep.
 Each row is marked sent only after Kafka acknowledges it.
 
@@ -416,7 +431,9 @@ for deferred closes.
 
 The validator requires integer identifiers, a matching login key, a timestamp
 with a time zone and exact decimal strings with at most eight fractional
-digits. It ignores unknown fields. New terminal comments are limited to
+digits. It rejects repeated top-level JSON keys, including equivalent
+Unicode escapes, before claiming the event. Other unknown fields are ignored.
+New terminal comments are limited to
 4,096 UTF-8 bytes. Deferred events retain only validated A1 fields, with UTC
 timestamps and decimal strings. Previously accepted closes can still settle
 with their original comments. The UTC year must be within
@@ -459,7 +476,7 @@ cannot roll back the open or prevent another valid candidate from settling.
 Invalid messages and conflicting transitions raise `InvalidTradeEvent`.
 Database failures propagate to the caller. Each applied event dispatches
 `PositionUpdated` after commit to the private `accounts.{id}` channel with
-identifiers only. The consumer sends directly to Reverb after commit with a
+an empty payload. The consumer sends directly to Reverb after commit with a
 one-second HTTP timeout. No separate queue worker is required. The notification
 is a refresh hint and has no durable delivery guarantee. Laravel reports
 broadcast failures separately so they do not interrupt other notifications
@@ -490,7 +507,7 @@ Each non-empty page requesting quotes logs `pricing.positions` with the
 requested, available and unavailable symbol counts, elapsed milliseconds and
 a failure category when applicable. Pricing exceptions log at warning level,
 ordinary results at debug level. The event omits account identifiers, symbols,
-prices and SOAP payloads.
+prices and SOAP payloads. A failed log write leaves the response intact.
 
 Set `PRICING_ENDPOINT` to an HTTP(S) stub reachable from the app container to
 exercise the network path. The assumed SOAP 1.1 request uses one

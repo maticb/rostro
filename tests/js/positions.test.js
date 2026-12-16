@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { createFeed } from '../../resources/js/reverb.js';
 
 const { window } = new JSDOM();
 for (const name of ['document', 'HTMLElement', 'customElements', 'AbortController', 'AbortSignal', 'CustomEvent']) {
@@ -19,7 +21,7 @@ const page = {
     }],
     quotes: { EURUSD: { status: 'available', bid: '1.08430', ask: '1.08434', timestamp: '2026-11-30T09:15:02Z' } },
 };
-function mount(t, reply) {
+function mount(t, reply, subscribe) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const requests = [];
     const streams = [];
@@ -29,8 +31,8 @@ function mount(t, reply) {
         return Response.json(path.includes('/positions') ? page : account);
     });
     const element = document.createElement('trade-positions');
-    const select = accountId => {
-        element.session = { accountId, token: 'secret', subscribe: stream => streams.push(stream) };
+    const select = (accountId, token = 'secret') => {
+        element.session = { accountId, token, subscribe: subscribe ?? (stream => streams.push(stream)) };
     };
     select('1');
     document.body.append(element);
@@ -48,9 +50,111 @@ test('renders terminal text and exact values without interpreting markup', async
     assert.equal(find('img'), null);
     assert.equal(find('.balance-amount strong').textContent, '1,234,567,890,123,456.12345678');
     assert.equal(find('td.loss').textContent, '-0.00000001');
+    assert.equal(find('th.profit').textContent, 'Realised profit (USD)');
+    assert.equal(find('td.profit').dataset.label, 'Realised profit (USD)');
+    assert.match(element.textContent, /Unrealised profit and loss (is|are) unavailable/);
     assert.match(find('tbody').textContent, /1\.08430 \/ 1\.08434/);
     assert.ok(!element.outerHTML.includes('secret'));
     assert.equal(requests[1].options.headers.Authorization, 'Bearer secret');
+});
+
+test('standalone widget hides the table and paging controls during loading and on an empty first page', async t => {
+    const reply = Promise.withResolvers();
+    const { tick, find } = mount(t, path => path.includes('/positions') ? reply.promise : Response.json(account));
+    await tick(0);
+    assert.ok(find('table').hidden && find('nav').hidden);
+    reply.resolve(Response.json({ data: [], quotes: {} }));
+    await tick(0);
+    assert.match(find('.notice').textContent, /No open positions/);
+    assert.ok(find('table').hidden && find('nav').hidden);
+});
+
+test('standalone stylesheet preserves hidden controls and uses the same mobile profit label', () => {
+    const css = readFileSync(new URL('../../resources/css/positions.css', import.meta.url), 'utf8');
+    // jsdom cannot cascade nested media rules. Check the component contract without the portal CSS.
+    assert.match(css, /trade-positions\s+\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+    assert.match(css, /td:nth-child\(7\)::before\s*\{\s*content:\s*attr\(data-label\)/);
+});
+
+test('an empty filtered second page never implies zero exposure, and manual refresh starts over', async t => {
+    let closed = false;
+    const { tick, streams, find, requests } = mount(t, path => {
+        if (!path.includes('/positions')) return Response.json(account);
+        if (path.includes('after=7')) return Response.json({ ...page, data: closed ? [] : [{ ...page.data[0], position_id: 8 }] });
+        return Response.json({ ...page, next_after: closed ? undefined : '7' });
+    });
+    find('input').value = 'EURUSD';
+    find('form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+    await tick(0);
+    find('.next').click();
+    await tick(1500);
+    assert.equal(find('th small').textContent, '#8');
+    closed = true;
+    streams[0].refresh();
+    await tick(1500);
+    assert.equal(find('.notice').textContent, 'No open positions on this page.');
+    assert.ok(!find('nav').hidden && !find('.prev').disabled);
+    find('.refresh').click();
+    await tick(1500);
+    assert.equal(requests.at(-1).path, '/api/accounts/1/positions?include_quotes=1&symbol=EURUSD');
+    assert.equal(find('th small').textContent, '#7');
+    assert.ok(find('nav').hidden);
+});
+
+test('read backoff survives account changes and resets for a new sign-in', async t => {
+    const { tick, requests, select, element } = mount(t, path => path.includes('/1')
+        ? new Response('', { status: 429, headers: { 'Retry-After': '40' } })
+        : Response.json(path.includes('/positions') ? page : account));
+    await tick(0);
+    select('2');
+    await tick(39999);
+    assert.equal(requests.length, 2);
+    await tick(1);
+    assert.equal(requests.length, 4);
+    select('1');
+    await tick(0);
+    element.session = null;
+    select('2', 'different');
+    await tick(0);
+    assert.equal(requests.length, 8);
+    assert.equal(requests.at(-1).options.headers.Authorization, 'Bearer different');
+});
+
+test('channel and HTTP reads respect each other’s cooldown across account switches', async t => {
+    globalThis.window = window;
+    t.after(() => delete globalThis.window);
+    class Client {
+        connection = { state: 'connected', socket_id: '1.2', bind() {}, unbind() {} };
+        constructor(key, options) { this.auth = options.channelAuthorization.customHandler; }
+        connect() {}
+        disconnect() {}
+        unsubscribe() {}
+        subscribe(channelName) {
+            this.auth({ socketId: '1.2', channelName }, () => {});
+            return { bind() {}, unbind_all() {} };
+        }
+    }
+    let mode = 'auth';
+    const { tick, select, requests, element } = mount(t, path => {
+        const auth = path.endsWith('/broadcasting/auth');
+        if (auth === (mode === 'auth')) return new Response('', { status: 429, headers: { 'Retry-After': '20' } });
+        return Response.json(auth ? { auth: 'signed' } : path.includes('/positions') ? page : account);
+    }, createFeed('key', 8080, Client));
+    await tick(0);
+    const initial = requests.length;
+    assert.ok(requests.some(r => r.path.endsWith('/broadcasting/auth')));
+    mode = 'reads';
+    select('2');
+    await tick(19999);
+    assert.equal(requests.length, initial);
+    await tick(1);
+    assert.equal(requests.length, initial + 3);
+    select('1');
+    await tick(19999);
+    assert.equal(requests.length, initial + 3);
+    element.session = null;
+    await tick(30000);
+    assert.equal(requests.length, initial + 3);
 });
 
 test('polls until subscribed, coalesces live bursts, resyncs and tears down', async t => {

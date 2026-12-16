@@ -165,6 +165,6 @@ final readonly class TradeEventProcessor
     private function applied(TradingAccount $account, TradeEvent $event): void
     {
         DB::table('processed_events')->where('event_id', $event->id)->update(['applied_at' => now()]);
-        event(new PositionUpdated($account->id, $event->positionId, $event->id));
+        event(new PositionUpdated($account->id, $event->id));
     }
 }

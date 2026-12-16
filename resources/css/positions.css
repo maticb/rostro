@@ -1,3 +1,5 @@
+trade-positions [hidden] { display: none !important }
+
 trade-positions {
     display: block;
     font-variant-numeric: tabular-nums;
@@ -60,7 +62,7 @@ trade-positions {
         tbody td:nth-child(4)::before { content: "Open price" }
         tbody td:nth-child(5)::before { content: "Bid / Ask" }
         tbody td:nth-child(6)::before { content: "Comment" }
-        tbody td:nth-child(7)::before { content: "Profit" }
+        tbody td:nth-child(7)::before { content: attr(data-label) }
         tbody .comment { width: 100%; grid-column: span 2; order: 1 }
         .book footer { padding-inline: 18px }
     }

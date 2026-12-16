@@ -10,7 +10,11 @@ use Illuminate\Support\Str;
 
 final class TradeSimulator
 {
-    public const array ACCOUNTS = [5012345 => 'USD', 5012346 => 'EUR', 5012347 => 'USD'];
+    public const array ACCOUNTS = [
+        5012345 => ['currency' => 'USD', 'email' => 'alice@example.test'],
+        5012346 => ['currency' => 'EUR', 'email' => 'alice@example.test'],
+        5012347 => ['currency' => 'USD', 'email' => 'bob@example.test'],
+    ];
 
     /**
      * Each batch of 20 contains nine pairs, one duplicate and one rotating scenario.
@@ -72,14 +76,14 @@ final class TradeSimulator
     private function adjustment(int $login, CarbonImmutable $now, string $amount, string $comment): TradeEvent
     {
         return new TradeEvent(
-            (string) Str::uuid(), TradeEvent::ADJUSTED, $now, $login, self::ACCOUNTS[$login], $amount, $comment,
+            (string) Str::uuid(), TradeEvent::ADJUSTED, $now, $login, self::ACCOUNTS[$login]['currency'], $amount, $comment,
         );
     }
 
     /** @return array{TradeEvent, TradeEvent} */
     private function position(int $login, int $ticket, CarbonImmutable $now): array
     {
-        $currency = self::ACCOUNTS[$login];
+        $currency = self::ACCOUNTS[$login]['currency'];
         // Both contracts quote in USD. Use EURUSD on EUR accounts for a known conversion rate.
         $gold = $currency === 'USD' && random_int(0, 1) === 1;
         [$symbol, $anchor, $scale, $contract] = $gold

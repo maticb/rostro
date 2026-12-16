@@ -58,7 +58,7 @@
         </div>
         <div class="wrap" id="workspace" hidden>
             <trade-positions></trade-positions>
-            <p class="footnote"></p>
+            <p class="footnote" hidden>No trading accounts are linked to this profile.</p>
         </div>
     </main>
 </body>

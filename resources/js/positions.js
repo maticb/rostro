@@ -26,7 +26,7 @@ template.innerHTML = `
         <table hidden>
             <thead><tr>
                 <th>Instrument</th><th>Side</th><th>Lots</th><th>Open price</th>
-                <th>Bid / Ask</th><th>Comment</th><th class="profit">Profit</th>
+                <th>Bid / Ask</th><th>Comment</th><th class="profit">Realised profit</th>
             </tr></thead>
             <tbody></tbody>
         </table>
@@ -37,6 +37,7 @@ template.innerHTML = `
             </nav>
         </footer>
     </section>
+    <p class="footnote">Realised profit is recorded at close. Unrealised profit and loss are unavailable. Bid and ask prices are for display only.</p>
 `;
 
 function text(parent, tag, value, className = '') {
@@ -54,7 +55,7 @@ function decimal(value) {
     return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + digits;
 }
 
-function positionRow(position, quotes) {
+function positionRow(position, quotes, profitLabel) {
     const row = document.createElement('tr');
     const instrument = text(row, 'th', position.symbol);
     instrument.scope = 'row';
@@ -74,15 +75,18 @@ function positionRow(position, quotes) {
     }
     text(row, 'td', position.comment_omitted ? 'Comment omitted' : position.comment || '—', 'comment');
     const color = position.profit.startsWith('-') ? 'loss' : /[1-9]/.test(position.profit) ? 'gain' : '';
-    text(row, 'td', decimal(position.profit), color);
+    text(row, 'td', decimal(position.profit), 'profit ' + color).dataset.label = profitLabel;
     return row;
 }
 
 export class TradePositions extends HTMLElement {
     #session;
     #controller;
+    #budget;
 
     set session(session) {
+        // Account reads and channel authorisation share the user's quota across account changes.
+        if (this.#session?.token !== session?.token) this.#budget = { retryAt: 0 };
         this.#session = session;
         if (this.isConnected) this.#mount();
     }
@@ -102,6 +106,7 @@ export class TradePositions extends HTMLElement {
         this.#controller = new AbortController();
         const { signal } = this.#controller;
         const { accountId, token, subscribe } = this.#session;
+        const budget = this.#budget;
         if (!/^[1-9]\d{0,18}$/.test(accountId) || !token) throw new Error('Invalid account session');
 
         this.append(template.content.cloneNode(true));
@@ -124,7 +129,7 @@ export class TradePositions extends HTMLElement {
                 pending = true;
                 return;
             }
-            timer = setTimeout(load, Math.max(0, earliest - Date.now()));
+            timer = setTimeout(load, Math.max(0, Math.max(earliest, budget.retryAt) - Date.now()));
         };
 
         const setStatus = (connected) => {
@@ -138,20 +143,20 @@ export class TradePositions extends HTMLElement {
         // Either read can revoke access or extend the shared rate-limit deadline.
         const read = async path => {
             try {
-                return await api(path, { token, signal });
+                return await api(path, { token, signal, budget });
             } catch (error) {
                 if (signal.aborted) throw error;
                 if ([401, 403, 404].includes(error.status)) {
                     this.session = null;
                     this.dispatchEvent(new CustomEvent('access-lost'));
-                } else if (error.status === 429) {
-                    earliest = Math.max(earliest, Date.now() + (error.retryAfter || 60000));
                 }
                 throw error;
             }
         };
 
         const load = async () => {
+            // Authorisation may have extended the deadline since the timer was set.
+            if (budget.retryAt > Date.now()) return refresh();
             const requested = revision;
             const params = new URLSearchParams({ include_quotes: '1' });
             if (symbol) params.set('symbol', symbol);
@@ -173,14 +178,16 @@ export class TradePositions extends HTMLElement {
                 if (positions.status === 'rejected') throw positions.reason;
                 const { data } = details.value;
                 const page = positions.value;
-                const rows = page.data.map(position => positionRow(position, page.quotes));
+                const profitLabel = 'Realised profit (' + data.currency + ')';
+                const rows = page.data.map(position => positionRow(position, page.quotes, profitLabel));
                 find('.balance-amount strong').textContent = decimal(data.balance);
                 find('.balance-amount span').textContent = data.currency;
-                find('.profit').textContent = 'Profit (' + data.currency + ')';
+                find('th.profit').textContent = profitLabel;
                 find('tbody').replaceChildren(...rows);
                 find('table').hidden = !rows.length;
                 find('.count').textContent = rows.length + (page.next_after ? '+' : '');
-                notice.textContent = rows.length ? '' : symbol ? 'No open positions for this symbol.' : 'No open positions on this page.';
+                const empty = symbol && pages.length === 1 ? 'No open positions for this symbol.' : 'No open positions on this page.';
+                notice.textContent = rows.length ? '' : empty;
                 find('.updated').textContent = 'Updated ' + new Date().toISOString().slice(11, 19) + ' UTC';
                 next = page.next_after;
                 find('nav').hidden = pages.length === 1 && !next;
@@ -217,14 +224,18 @@ export class TradePositions extends HTMLElement {
         find('input').addEventListener('input', event => { if (!event.target.value) filter(); });
         find('.next').addEventListener('click', () => { pages.push(next); navigate(); });
         find('.prev').addEventListener('click', () => { pages.pop(); navigate(); });
-        find('.refresh').addEventListener('click', refresh);
+        find('.refresh').addEventListener('click', () => {
+            if (pages.length === 1) return refresh();
+            pages.length = 1;
+            navigate();
+        });
         signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) refresh();
         }, { signal });
 
         setStatus(false);
-        if (subscribe) subscribe({ accountId, token, signal, status: setStatus, refresh });
+        if (subscribe) subscribe({ accountId, token, signal, budget, status: setStatus, refresh });
     }
 }
 customElements.define('trade-positions', TradePositions);

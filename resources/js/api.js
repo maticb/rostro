@@ -8,7 +8,7 @@ function identifier(key, value, context) {
     return value;
 }
 
-export async function api(path, { token, body, signal } = {}) {
+export async function api(path, { token, body, signal, budget } = {}) {
     const timeout = AbortSignal.timeout(10000);
     const response = await fetch('/api/' + path, {
         method: body ? 'POST' : 'GET',
@@ -26,6 +26,9 @@ export async function api(path, { token, body, signal } = {}) {
         const error = new Error('Request failed');
         error.status = response.status;
         error.retryAfter = Number(response.headers.get('Retry-After')) * 1000;
+        if (budget && error.status === 429) {
+            budget.retryAt = Math.max(budget.retryAt, Date.now() + (error.retryAfter || 60000));
+        }
         throw error;
     }
     if (response.status !== 204) return JSON.parse(await response.text(), identifier);

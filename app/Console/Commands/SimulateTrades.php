@@ -33,10 +33,13 @@ class SimulateTrades extends Command
             return self::INVALID;
         }
 
-        $accounts = TradingAccount::whereIn('login', array_keys(TradeSimulator::ACCOUNTS))
-            ->orderBy('login')->pluck('currency', 'login')->all();
+        $accounts = TradingAccount::join('users', 'users.id', '=', 'trading_accounts.user_id')
+            ->whereIn('login', array_keys(TradeSimulator::ACCOUNTS))
+            ->orderBy('login')->get(['login', 'currency', 'users.email'])
+            ->mapWithKeys(fn (TradingAccount $account) => [$account->login => $account->only('currency', 'email')])
+            ->all();
         if ($accounts !== TradeSimulator::ACCOUNTS) {
-            $this->error('Expected the three seeded demo accounts with their original currencies.');
+            $this->error('Expected the three seeded demo accounts with their original owners and currencies.');
 
             return self::FAILURE;
         }

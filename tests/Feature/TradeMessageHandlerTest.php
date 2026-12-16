@@ -47,6 +47,23 @@ class TradeMessageHandlerTest extends TradingTestCase
         return $message;
     }
 
+    public function test_duplicate_fields_go_to_the_dlq_before_claiming_or_posting_the_adjustment(): void
+    {
+        $valid = TradeEvents::adjustment('-30');
+        $prefix = substr(json_encode($valid, JSON_THROW_ON_ERROR), 0, -1);
+        foreach (['"profit":"300"', '"pro\u0066it":"300"', '"login":5012345'] as $offset => $field) {
+            $bad = $this->record($prefix.','.$field.'}', $offset);
+            $this->expectRejection($bad, 'Duplicate top-level field', 1);
+            $this->assertSame('DeadLettered', $this->handler->handle($bad));
+        }
+        $this->assertDatabaseCount('processed_events', 0);
+        $this->assertSame(1, $this->primary->ledgerEntries()->count());
+        $this->assertSame('10000.00000000', $this->primary->refresh()->balance);
+        $this->assertSame('Applied', $this->handler->handle($this->record($valid, 3)));
+        $this->assertSame('9970.00000000', $this->primary->refresh()->balance);
+        Sleep::assertNeverSlept();
+    }
+
     public function test_worker_correlates_retries_replays_and_poison_without_leaking_payloads_or_claiming_failed_commits(): void
     {
         $entries = [];
@@ -398,6 +415,29 @@ class TradeMessageHandlerTest extends TradingTestCase
         $this->idlePoll(3);
         $this->assertNotNull(DB::table('pending_events')->sole()->dead_lettered_at);
         $this->assertSame('10001.00000000', $this->primary->refresh()->balance);
+    }
+
+    public function test_recovery_shares_four_slots_across_partitions_and_rotates_beyond_four(): void
+    {
+        $delivered = [];
+        $this->publisher->shouldReceive('publish')->times(8)
+            ->andReturnUsing(function ($topic, $key, $value, $headers) use (&$delivered) {
+                $delivered[] = [(int) $headers['source-partition'], (int) $headers['source-offset']];
+            });
+        foreach ([0, 1, 2, 3, 4, 5] as $partition) {
+            foreach ([0, 1] as $sequence) {
+                $close = $this->record(array_replace(TradeEvents::close(), ['side' => 'sell']), $partition * 1000000 + $sequence);
+                $close->partition = $partition;
+                $this->assertSame('Deferred', $this->handler->handle($close));
+            }
+        }
+        $this->assertSame('Applied', $this->handler->handle($this->record(TradeEvents::open(), 3000002)));
+        $this->handler->recoverRejectedCloses([0, 1, 2, 3, 4]);
+        $this->assertSame([[0, 0], [1, 1000000], [2, 2000000], [3, 3000000]], $delivered);
+        $this->handler->recoverRejectedCloses([4, 3, 2, 1, 0]);
+        $this->assertSame([[4, 4000000], [0, 1], [1, 1000001], [2, 2000001]], array_slice($delivered, 4));
+        $this->assertSame(8, DB::table('pending_events')->whereNotNull('dead_lettered_at')->count());
+        $this->assertSame(1, $this->primary->ledgerEntries()->count());
     }
 
     public function test_rejected_close_backlog_is_drained_in_bounded_batches_without_reposting(): void

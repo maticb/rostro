@@ -20,6 +20,17 @@ class TradeEventValidatorTest extends TestCase
         $validator->parse('5012345', $payload.'{');
     }
 
+    public function test_nested_extensions_and_json_inside_comments_are_not_duplicate_event_fields(): void
+    {
+        $event = TradeEvents::open();
+        $event['comment'] = 'Escaped \\ "profit":"300", {[:]} and trailing slash \\';
+        $event['extra'] = [['profit' => '300', 'nested' => ['profit' => 0]], '":'];
+        $raw = str_replace('"profit":"0.00"', '"pro\u0066it" : "0.00"', json_encode($event, JSON_THROW_ON_ERROR));
+        $parsed = (new TradeEventValidator)->parse('5012345', $raw);
+        $this->assertSame('0.00000000', $parsed->profit);
+        $this->assertSame($event['comment'], $parsed->comment);
+    }
+
     public function test_comments_are_limited_in_utf8_bytes(): void
     {
         $validator = new TradeEventValidator;

@@ -10,9 +10,11 @@ use RdKafka\Message;
 use RuntimeException;
 use Throwable;
 
-final readonly class TradeDeadLetters
+final class TradeDeadLetters
 {
-    public function __construct(private KafkaPublisher $publisher) {}
+    private int $lastPartition = -1;
+
+    public function __construct(private readonly KafkaPublisher $publisher) {}
 
     public function reject(Message $message, string $reason, int $attempts): string
     {
@@ -24,17 +26,27 @@ final readonly class TradeDeadLetters
     /** @param  list<int>  $partitions */
     public function drain(array $partitions): void
     {
-        // The group assigns each source partition to one worker. Limit delivery time between polls.
+        // Offsets are comparable only within one partition. Resume after the last successful send,
+        // even when a rebalance changes the order of the assigned partitions.
+        sort($partitions);
+        $start = array_find_key($partitions, fn (int $id) => $id > $this->lastPartition) ?? 0;
+        $queue = array_merge(array_slice($partitions, $start), array_slice($partitions, 0, $start));
+
         $pending = DB::table('pending_events')
-            ->whereIn('source_partition', $partitions)
             ->whereNotNull('source_offset')
             ->whereNotNull('rejection_reason')
             ->whereNull('dead_lettered_at')
             ->selectRaw("event_id, payload, payload->>'login' AS login, source_partition, source_offset, rejection_reason")
-            ->orderBy('source_offset')
-            ->limit(4);
+            ->orderBy('source_offset');
 
-        foreach ($pending->get() as $close) {
+        // One indexed lookup per turn. Skip empty partitions for the rest of the sweep.
+        $sent = 0;
+        while ($sent < 4 && $queue) {
+            $partition = array_shift($queue);
+            $close = (clone $pending)->where('source_partition', $partition)->first();
+            if (! $close) {
+                continue;
+            }
             $context = [
                 'correlation_id' => $close->event_id,
                 'partition' => $close->source_partition,
@@ -49,6 +61,9 @@ final readonly class TradeDeadLetters
                 throw $error;
             }
             Operations::log('trade.deferred_dead_letter', $context);
+            $this->lastPartition = $partition;
+            $queue[] = $partition;
+            $sent++;
         }
     }
 

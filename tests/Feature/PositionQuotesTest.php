@@ -15,7 +15,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RedisException;
+use RuntimeException;
 
 class PositionQuotesTest extends TradingTestCase
 {
@@ -169,6 +171,31 @@ class PositionQuotesTest extends TradingTestCase
         $this->getJson($this->url.'?include_quotes=1&after='.$first->json('next_after'))->assertOk()
             ->assertJsonCount(2, 'data')->assertJsonMissingPath('next_after')
             ->assertJsonPath('quotes', ['EURUSD' => ['status' => 'unavailable'], 'XAUUSD' => ['status' => 'unavailable']]);
+    }
+
+    public static function quoteLogCases(): iterable
+    {
+        yield 'available' => [true];
+        yield 'timeout' => [false];
+    }
+
+    #[DataProvider('quoteLogCases')]
+    public function test_a_failing_log_cannot_discard_positions_or_prices(bool $available): void
+    {
+        $this->authenticate();
+        $rows = $this->getJson($this->url)->assertOk()->json('data');
+        $call = $this->mock(PricingClient::class)->shouldReceive('getQuotes')->once();
+        if ($available) {
+            $call->andReturn(new QuoteMap(Quote::fromValues('EURUSD', '1', '2', '2026-11-30T09:15:02Z')));
+        } else {
+            $call->andThrow(new PricingException(PricingFailure::Timeout));
+        }
+        Log::spy();
+        Log::shouldReceive('log')->once()->andThrow(new RuntimeException('log unavailable'));
+        $this->getJson($this->url.'?include_quotes=1')->assertOk()
+            ->assertJsonPath('data', $rows)
+            ->assertJsonPath('quotes.EURUSD.status', $available ? 'available' : 'unavailable')
+            ->assertDontSee('log unavailable');
     }
 
     public function test_partial_failures_keep_valid_quotes_and_log_only_safe_diagnostics(): void

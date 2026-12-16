@@ -157,6 +157,13 @@ class SimulateTradesTest extends TradingTestCase
         $this->artisan('trades:simulate')->assertFailed();
     }
 
+    public function test_it_refuses_to_trade_on_a_demo_login_reassigned_to_someone_else(): void
+    {
+        $this->mock(KafkaPublisher::class)->shouldNotReceive('publish');
+        DB::table('trading_accounts')->where('login', 5012347)->update(['user_id' => $this->primary->user_id]);
+        $this->artisan('trades:simulate --count=1')->assertFailed();
+    }
+
     public function test_producer_setup_failure_reports_no_sends_without_exposing_connection_details(): void
     {
         $this->app->bind(KafkaPublisher::class, function () {
