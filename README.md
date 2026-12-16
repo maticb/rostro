@@ -177,8 +177,10 @@ curl -fsS -H "Authorization: Bearer $token" \
 ```
 
 For a less active account, sign in as `benchmark-9100500@example.test`.
-See [benchmark data](docs/performance.md#benchmark-data) for the distribution,
-verification checks and storage measurements.
+See [summary query plans](docs/performance.md#summary-query-plans) for the
+before and after timings, index costs and reproduction steps. The
+[benchmark data](docs/performance.md#benchmark-data) section covers the
+distribution and verification checks.
 
 ## Simulate trades
 
