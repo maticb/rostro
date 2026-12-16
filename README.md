@@ -319,6 +319,26 @@ with its ledger using
 docker compose exec postgres psql -U rostro -d rostro -c 'SELECT a.login, a.balance, SUM(l.amount) AS ledger_total FROM trading_accounts a JOIN ledger_entries l ON l.account_id = a.id GROUP BY a.id ORDER BY a.login'
 ```
 
+### Ingestion checks on a disposable stack
+
+I ran the simulator with both consumers and a single local broker. Counts
+below are changes from each run. I timed the larger runs from starting the
+command until a PostgreSQL poll first saw all expected events applied.
+
+| Published | Applied once | New ledger entries | Early closes settled | Dead letters | Time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 | 470 | 235 | 25 | 5 | ~3 s |
+| 5,000 | 4,700 | 2,350 | 250 | 50 | 23.54 s |
+| 5,000 with a consumer restart | 4,700 | 2,350 | 250 | 50 | 29.72 s |
+
+During the restart one worker held all four partitions. Two offsets were
+delivered again and both returned `Duplicate`. Once lag reached zero, I
+recalculated profit from the Kafka records with decimal arithmetic and
+matched the results against positions, ledger entries, balances and the
+authenticated summaries. Replaying ten settled records left those tables
+and the event receipts unchanged. These timings depend on the machine,
+the distribution of logins across partitions and the polling interval.
+
 ## Kafka consumers
 
 Compose starts two `php artisan trades:consume` processes in the
@@ -617,8 +637,10 @@ records, check the event mix and profit calculations, and run short batches
 through the processor in the test database. PostgreSQL tests force transient errors
 and verify the retry sequence. The concurrency tests use a temporary schema
 and two independent PHP processes. Both writers must wait on the same account
-before the test releases the lock and reconciles the ledger. To run just the
-trade tests, use
+before the test releases the lock and reconciles the ledger. The
+[reconciliation tests](tests/Feature/TradeReconciliationTest.php) replay a
+mixed batch across two owners, check changed inputs under an existing UUID
+and retry a deferred close after a posting failure. To run just the trade tests, use
 `docker compose exec app php artisan test --filter Trade`.
 
 If reusing a volume created before the test database was added, create the

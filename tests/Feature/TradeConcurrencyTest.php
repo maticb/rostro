@@ -51,6 +51,30 @@ class TradeConcurrencyTest extends TestCase
         $this->assertDatabaseCount('processed_events', 3);
     }
 
+    public function test_concurrent_credit_debit_and_replayed_close_reconcile_to_one_posting_each(): void
+    {
+        $processor = app(TradeEventProcessor::class);
+        $processor->process('5012345', json_encode(TradeEvents::open(), JSON_THROW_ON_ERROR));
+        $close = TradeEvents::close();
+        $credit = TradeEvents::adjustment('20.00000002');
+        $debit = TradeEvents::adjustment('-4.99999999');
+        [$first, $second] = $this->race([$close, $credit], [$debit, $close]);
+
+        $this->assertEqualsCanonicalizing(['Applied', 'Duplicate'], [$first[0], $second[1]]);
+        $this->assertSame('Applied', $first[1]);
+        $this->assertSame('Applied', $second[0]);
+        $account = TradingAccount::where('login', 5012345)->sole();
+        $this->assertSame('10002.66000002', $account->balance);
+        $this->assertSame($account->balance, $account->ledgerEntries()->sum('amount'));
+        $this->assertSame(4, $account->ledgerEntries()->count());
+        foreach ([$close, $credit, $debit] as $event) {
+            $posting = $account->ledgerEntries()->where('event_id', $event['event_id'])->sole();
+            $this->assertSame($event['profit'], $posting->amount);
+        }
+        $this->assertDatabaseCount('processed_events', 4);
+        $this->assertDatabaseCount('pending_events', 0);
+    }
+
     public function test_concurrent_open_and_close_settle_once_in_either_lock_order(): void
     {
         [$open, $close] = $this->race([TradeEvents::open()], [TradeEvents::close()]);
