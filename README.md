@@ -76,6 +76,39 @@ Errors contain `message`. Invalid credentials or tokens return 401. Missing
 accounts and accounts owned by another user both return 404. Validation
 failures return 422 with field-specific messages in `errors`.
 
+### API limits and response headers
+
+| Route | Requests per minute | Shared by |
+| --- | ---: | --- |
+| `POST /api/login` | 12 | Source IP, including invalid attempts |
+| `GET /api/accounts/{account}/summary` | 30 | Authenticated user across tokens and accounts |
+| Account details and open positions | 120 combined | Authenticated user across tokens and accounts |
+
+Each budget resets on the minute. A rejected request returns HTTP 429 with
+`{"message":"Too Many Requests"}`. Wait at least `Retry-After` seconds before
+retrying. The `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`
+headers show the budget, remaining slots and Unix reset time.
+
+The [limiter](app/Http/Middleware/LimitApiRequests.php) reserves a slot in
+one PostgreSQL statement. Concurrent callers share the counter even when
+Redis is offline. The table stores a keyed hash for each scope and identity.
+New windows occasionally prune inactive rows in bounded batches. Account
+routes authenticate first, then count requests before looking up the account.
+Failed bearer authentication never reaches the user quota. For a public
+deployment, rate-limit unauthenticated traffic at the edge, configure trusted
+proxies explicitly and allow for bursts across minute boundaries.
+
+API responses include a server-generated `X-Request-ID`,
+`Cache-Control: private, no-store`, `nosniff`, a no-referrer policy and a policy blocking
+framing and resource loading. These apply to errors too. To trace a completed
+summary, match the response ID to `request_id` in the `api.summary` JSON log.
+It records the UTC day count, group count and aggregate query duration in
+milliseconds. See the [concurrent read test](docs/performance.md#reports-during-trade-closes).
+
+```sh
+docker compose logs --no-log-prefix app | grep '"message":"api.summary"'
+```
+
 ### Include quotes on a positions page
 
 Use the token and account ID from the example above to request display prices.
@@ -251,6 +284,33 @@ Check assignments and committed offsets with
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group trade-ledger --describe --members --verbose
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --group trade-ledger --describe
 ```
+
+The second command reports `LAG` per partition. A partition that has never
+received a record can show a dash. Check [`/up`](http://127.0.0.1:8000/up)
+for Laravel liveness and `docker compose ps` for service health. A responsive
+HTTP server can still have consumers falling behind.
+
+### Trace a trade
+
+Run `docker compose logs --no-log-prefix -f consumer` and search for the
+event UUID in `context.correlation_id`. Operational logs go to stderr as
+JSON. Records with no usable UUID, including oversized payloads, use
+`mt5.trade-events:<partition>:<offset>`. These diagnostics omit the Kafka
+key, payload, terminal comment and monetary values.
+
+| Log message | Meaning |
+| --- | --- |
+| `trade.applied` | The database committed a change. A deferred close gets its own entry when it settles. |
+| `trade.retry` | A transient database failure will be retried after `delay_ms`. |
+| `trade.committed` | Kafka acknowledged the offset commit. Check `outcome` for Applied, Duplicate, Deferred or DeadLettered. |
+| `trade.deferred_delivery_failed` / `trade.deferred_dead_letter` | A late rejection failed delivery or was recorded as sent. Both reference the original close. |
+| `trade.recovery_postponed` / `trade.stopped` | Check recovery or worker health. Per-record failures carry the current event context. |
+
+An event can have a committed database change and a failed offset commit.
+On replay look for the same UUID with a `Duplicate` outcome. The database
+receipts and ledger remain authoritative if a log entry is missing.
+
+### Delivery and recovery
 
 The workers disable automatic offset storage and commits. Each commits the
 specific message synchronously after processing or acknowledged dead-letter

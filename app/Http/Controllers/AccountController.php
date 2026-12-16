@@ -10,6 +10,7 @@ use App\Http\Resources\PositionSummaryResource;
 use App\Models\TradingAccount;
 use App\Services\Pricing\PositionQuotes;
 use App\Services\Trades\TradeEvent;
+use App\Support\Operations;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class AccountController extends Controller
@@ -23,15 +24,25 @@ class AccountController extends Controller
 
     public function summary(SummaryRequest $request, TradingAccount $account): AnonymousResourceCollection
     {
+        $from = $request->startUtc();
+        $until = $request->endUtcExclusive();
+        $start = hrtime(true);
         $rows = $account->positions()->toBase()
             ->whereNotNull('closed_at')
-            ->where('closed_at', '>=', $request->startUtc())
-            ->where('closed_at', '<', $request->endUtcExclusive())
+            ->where('closed_at', '>=', $from->toIso8601String())
+            ->where('closed_at', '<', $until->toIso8601String())
             ->select('symbol')
             ->selectRaw('COUNT(*) AS trade_count, SUM(volume) AS total_volume, SUM(profit) AS realised_profit')
             ->groupBy('symbol')
             ->orderBy('symbol')
             ->get();
+
+        Operations::log('api.summary', [
+            'request_id' => $request->attributes->get('request_id'),
+            'days' => $from->diff($until)->days,
+            'groups' => $rows->count(),
+            'duration_ms' => round((hrtime(true) - $start) / 1_000_000, 3),
+        ]);
 
         return PositionSummaryResource::collection($rows);
     }

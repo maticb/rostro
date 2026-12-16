@@ -377,6 +377,31 @@ across 20 symbols. Its EURUSD row had 597 closes, 274.00000000 lots and
 18 symbols, including 11 EURUSD closes. The dates and logins are repeatable
 inputs for comparing query plans.
 
+## Reports during trade closes
+
+On an isolated deployment with the covering index and one million benchmark
+closes, a separate PHP process opened and closed 40 more EURUSD positions
+on login 9100001 through the trade processor. Each added 0.01 lots and
+USD 0.01 profit in November 2025. The writer held each close transaction
+open for 30 ms, plus an extra 300 ms on the first close. A second client
+sent 22 authenticated November requests with a 35 ms pause between reads.
+
+The first six responses still showed the original 597 EURUSD trades. Later
+responses included up to 21 new closes while the writer was active. Every
+response showed exactly the volume and profit implied by its trade count.
+The other 19 symbol groups stayed unchanged. After the writer finished, the
+report showed 637 EURUSD closes, 274.40000000 lots and USD 2,422.12000000.
+All account balances reconciled with the ledger.
+
+The median HTTP time during those writes was 20.4 ms. A second run with
+40 further closes in a new rate-limit window took 20.5 ms at the median.
+These are local observations with one writer and one reader. The
+[automated visibility test](../tests/Feature/TradeConcurrencyTest.php)
+checks the uncommitted and committed states without a timing threshold.
+Use a disposable database for this experiment. Applying bridge events to
+benchmark accounts deliberately prevents further use of the historical loader
+on that dataset.
+
 ## Response size by symbol count
 
 The summary returns one row per distinct symbol in the requested period.

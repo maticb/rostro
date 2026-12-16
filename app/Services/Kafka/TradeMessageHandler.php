@@ -5,6 +5,7 @@ namespace App\Services\Kafka;
 use App\Services\Trades\InvalidTradeEvent;
 use App\Services\Trades\TradeEventProcessor;
 use App\Services\Trades\TradeEventValidator;
+use App\Support\Operations;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Sleep;
@@ -23,10 +24,14 @@ final readonly class TradeMessageHandler
 
     public function handle(Message $message): string
     {
+        try {
+            $event = $this->validator->parse($message->key, $message->payload);
+        } catch (InvalidTradeEvent $error) {
+            return $this->deadLetters->reject($message, $error->getMessage(), 1);
+        }
+
         for ($attempt = 1; ; $attempt++) {
             try {
-                $event = $this->validator->parse($message->key, $message->payload);
-
                 // Deferred rejections are durable. The worker recovers them after committing source offsets.
                 return $this->processor->apply($event, $message->partition, $message->offset)->name;
             } catch (InvalidTradeEvent $error) {
@@ -42,7 +47,15 @@ final readonly class TradeMessageHandler
                 if ($attempt === self::MAX_ATTEMPTS) {
                     return $this->deadLetters->reject($message, $reason, $attempt);
                 }
-                Sleep::for(250 * 2 ** ($attempt - 1))->milliseconds();
+                $delay = 250 * 2 ** ($attempt - 1);
+                Operations::log('trade.retry', [
+                    'correlation_id' => $event->id,
+                    'partition' => $message->partition,
+                    'offset' => $message->offset,
+                    'attempt' => $attempt,
+                    'delay_ms' => $delay,
+                ], 'warning');
+                Sleep::for($delay)->milliseconds();
             }
         }
     }
@@ -54,7 +67,7 @@ final readonly class TradeMessageHandler
             $this->deadLetters->drain($partitions);
         } catch (PDOException|LostConnectionException $error) {
             // The rows are durable. A database outage must not bypass the normal per-record retries.
-            logger()->warning('Deferred rejection delivery postponed', ['reason' => $this->transientReason($error)]);
+            Operations::log('trade.recovery_postponed', ['reason' => $this->transientReason($error)], 'warning');
         }
     }
 

@@ -1,10 +1,13 @@
 <?php
 
+use App\Http\Middleware\ApiResponseHeaders;
+use App\Http\Middleware\LimitApiRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -16,15 +19,19 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/');
+        // Wrap even routing errors. Only matched API routes consume a quota.
+        $middleware->prepend(ApiResponseHeaders::class);
+        $middleware->api(prepend: LimitApiRequests::class);
+        $middleware->prependToPriorityList(SubstituteBindings::class, LimitApiRequests::class);
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api', 'api/*') ? null : '/');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+            fn (Request $request) => $request->is('api', 'api/*') || $request->expectsJson(),
         );
 
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
-            if (! $request->is('api/*')) {
+            if (! $request->is('api', 'api/*')) {
                 return $response;
             }
 

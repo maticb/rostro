@@ -8,7 +8,9 @@ use App\Services\Trades\TradeEventProcessor;
 use App\Services\Trades\TradeEventResult;
 use App\Services\Trades\TradeEventValidator;
 use Illuminate\Database\QueryException;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Sleep;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -43,6 +45,49 @@ class TradeMessageHandlerTest extends TradingTestCase
         $message->payload = is_array($data) ? json_encode($data, JSON_THROW_ON_ERROR) : $data;
 
         return $message;
+    }
+
+    public function test_worker_correlates_retries_replays_and_poison_without_leaking_payloads_or_claiming_failed_commits(): void
+    {
+        $entries = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $entry) use (&$entries) {
+            if (str_starts_with($entry->message, 'trade.')) {
+                $entries[$entry->message][] = $entry->context;
+            }
+        });
+        $this->failLedgerAttempts(1);
+        $credit = TradeEvents::adjustment('123.456');
+        $credit['comment'] = 'private terminal comment';
+        $credit['event_id'] = strtoupper($credit['event_id']);
+        $id = strtolower($credit['event_id']);
+        $poison = $this->record(['event_id' => 'private invalid UUID'], 22);
+        $this->expectRejection($poison, 'Expected an event_id UUID', 1);
+        $failed = TradeEvents::open();
+
+        $consumer = $this->mock(KafkaConsumer::class);
+        $consumer->shouldReceive('subscribe')->once();
+        $consumer->shouldReceive('consume')->times(4)->andReturn(
+            $this->record($credit, 20), $this->record($credit, 21), $poison, $this->record($failed, 23)
+        );
+        $consumer->shouldReceive('getAssignment')->andReturn([]);
+        $consumer->shouldReceive('commit')->times(4)->andReturnUsing(function (Message $message) {
+            if ($message->offset === 23) {
+                throw new RuntimeException('private broker detail');
+            }
+        });
+        $consumer->shouldReceive('close')->once();
+        $this->artisan('trades:consume')->assertFailed();
+
+        $this->assertSame([$id], array_column($entries['trade.retry'], 'correlation_id'));
+        $this->assertSame([$id, $failed['event_id']], array_column($entries['trade.applied'], 'correlation_id'));
+        $this->assertSame([$id, $id, 'mt5.trade-events:3:22'], array_column($entries['trade.committed'], 'correlation_id'));
+        $this->assertSame(['Applied', 'Duplicate', 'DeadLettered'], array_column($entries['trade.committed'], 'outcome'));
+        $this->assertSame([20, 21, 22], array_column($entries['trade.committed'], 'offset'));
+        $this->assertSame($failed['event_id'], $entries['trade.stopped'][0]['correlation_id']);
+        $this->assertSame('commit', $entries['trade.stopped'][0]['stage']);
+        foreach (['private', '5012345', '123.456', 'untrusted', 'EURUSD'] as $sensitive) {
+            $this->assertStringNotContainsString($sensitive, json_encode($entries, JSON_THROW_ON_ERROR));
+        }
     }
 
     private function expectRejection(Message $record, string $reason, int $attempts): void
@@ -230,6 +275,14 @@ class TradeMessageHandlerTest extends TradingTestCase
 
     public function test_recovery_retries_unsent_late_rejection_with_original_coordinates(): void
     {
+        $delivered = $failures = [];
+        Event::listen(MessageLogged::class, function (MessageLogged $entry) use (&$delivered, &$failures) {
+            if ($entry->message === 'trade.deferred_dead_letter') {
+                $delivered[] = $entry->context;
+            } elseif ($entry->message === 'trade.deferred_delivery_failed') {
+                $failures[] = $entry->context;
+            }
+        });
         $close = array_replace(TradeEvents::close(), ['side' => 'sell']);
         $early = $this->record($close, 17);
         $open = $this->record(TradeEvents::open(), 21);
@@ -244,6 +297,8 @@ class TradeMessageHandlerTest extends TradingTestCase
         }
         $this->assertDatabaseHas('positions', ['position_id' => 456, 'closed_at' => null]);
         $this->assertDatabaseHas('pending_events', ['event_id' => $close['event_id'], 'dead_lettered_at' => null]);
+        $this->assertSame([], $delivered);
+        $this->assertSame([['correlation_id' => $close['event_id'], 'partition' => 3, 'offset' => 17]], $failures);
 
         $this->publisher->shouldReceive('publish')->once()->ordered()->withArgs(
             function ($topic, $key, $json, $headers) use ($close) {
@@ -261,6 +316,7 @@ class TradeMessageHandlerTest extends TradingTestCase
         $this->assertNull(DB::table('pending_events')->sole()->dead_lettered_at);
         $this->handler->recoverRejectedCloses([3]);
         $this->assertNotNull(DB::table('pending_events')->sole()->dead_lettered_at);
+        $this->assertSame($failures, $delivered);
         $this->assertSame('Duplicate', $this->handler->handle($open));
         $this->assertSame('10000.00000000', $this->primary->refresh()->balance);
         Sleep::assertNeverSlept();

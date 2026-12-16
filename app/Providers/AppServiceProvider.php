@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
+use App\Events\PositionUpdated;
 use App\Services\Pricing\CachedPricingClient;
 use App\Services\Pricing\PricingClient;
 use App\Services\Pricing\SoapPricingClient;
+use App\Support\Operations;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\Sanctum;
 use RdKafka\Conf;
@@ -48,6 +51,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Also covers a deferred close settled by a later open, after the database commits.
+        Event::listen(PositionUpdated::class, function (PositionUpdated $update) {
+            Operations::log('trade.applied', ['correlation_id' => $update->eventId]);
+        });
+
         // Keep oversized token IDs out of PostgreSQL's bigint lookup.
         Sanctum::getAccessTokenFromRequestUsing(function (Request $request): ?string {
             $token = $request->bearerToken();

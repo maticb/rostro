@@ -31,13 +31,13 @@ class SummaryRequest extends FormRequest
         }];
     }
 
-    public function startUtc(): string
+    public function startUtc(): CarbonImmutable
     {
-        return CarbonImmutable::createFromFormat('!Y-m-d', $this->validated('from'), 'UTC')->toIso8601String();
+        return CarbonImmutable::createFromFormat('!Y-m-d', $this->validated('from'), 'UTC');
     }
 
-    public function endUtcExclusive(): string
+    public function endUtcExclusive(): CarbonImmutable
     {
-        return CarbonImmutable::createFromFormat('!Y-m-d', $this->validated('to'), 'UTC')->addDay()->toIso8601String();
+        return CarbonImmutable::createFromFormat('!Y-m-d', $this->validated('to'), 'UTC')->addDay();
     }
 }

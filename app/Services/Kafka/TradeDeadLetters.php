@@ -3,10 +3,12 @@
 namespace App\Services\Kafka;
 
 use App\Services\Trades\TradeEventValidator;
+use App\Support\Operations;
 use Illuminate\Support\Facades\DB;
 use RdKafka\Exception as KafkaException;
 use RdKafka\Message;
 use RuntimeException;
+use Throwable;
 
 final readonly class TradeDeadLetters
 {
@@ -33,8 +35,20 @@ final readonly class TradeDeadLetters
             ->limit(4);
 
         foreach ($pending->get() as $close) {
-            $this->publish($close->login, $close->payload, $close->source_partition, $close->source_offset, $close->rejection_reason, 1);
-            DB::table('pending_events')->where('event_id', $close->event_id)->update(['dead_lettered_at' => now()]);
+            $context = [
+                'correlation_id' => $close->event_id,
+                'partition' => $close->source_partition,
+                'offset' => $close->source_offset,
+            ];
+            try {
+                $this->publish($close->login, $close->payload, $close->source_partition, $close->source_offset, $close->rejection_reason, 1);
+                DB::table('pending_events')->where('event_id', $close->event_id)->update(['dead_lettered_at' => now()]);
+            } catch (Throwable $error) {
+                Operations::log('trade.deferred_delivery_failed', $context, 'warning');
+
+                throw $error;
+            }
+            Operations::log('trade.deferred_dead_letter', $context);
         }
     }
 
