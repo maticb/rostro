@@ -61,19 +61,39 @@ class SoapPricingClientTest extends TestCase
 
     public function test_real_http_handler_can_post_to_a_loopback_fixture_server(): void
     {
+        $this->withLoopbackServer('/get-quotes-success.xml', function () {
+            $quotes = app(SoapPricingClient::class)->getQuotes(['EURUSD']);
+            $this->assertSame('1.08430', $quotes->get('EURUSD')->bid);
+        });
+    }
+
+    public function test_real_http_handler_times_out_before_a_delayed_valid_quote_arrives(): void
+    {
+        config(['pricing.timeout' => 1]);
+        $this->withLoopbackServer('/slow', fn () => $this->assertFailure(PricingFailure::Timeout));
+    }
+
+    public function test_real_http_handler_aborts_an_oversized_stream_before_it_finishes(): void
+    {
+        $this->withLoopbackServer('/oversized', fn () => $this->assertFailure(PricingFailure::Oversized));
+    }
+
+    private function withLoopbackServer(string $path, callable $check): void
+    {
         // HTTP fakes bypass the actual cURL handler and its option validation.
-        $server = new Process([PHP_BINARY, '-S', '127.0.0.1:0', '-t', resource_path('fixtures/pricing')], timeout: 10);
+        $server = new Process([
+            PHP_BINARY, '-S', '127.0.0.1:0', '-t', resource_path('fixtures/pricing'),
+            base_path('tests/Support/pricing-router.php'),
+        ], timeout: 10);
         $server->start();
         try {
             $ready = $server->waitUntil(fn () => str_contains($server->getErrorOutput(), 'started'));
             $this->assertTrue($ready, $server->getErrorOutput());
             $this->assertSame(1, preg_match('~http://127\.0\.0\.1:\d+~', $server->getErrorOutput(), $matches));
-            $endpoint = $matches[0].'/get-quotes-success.xml';
+            $endpoint = $matches[0].$path;
             Http::allowStrayRequests([$endpoint]);
             config(['pricing.endpoint' => $endpoint]);
-
-            $quotes = app(SoapPricingClient::class)->getQuotes(['EURUSD']);
-            $this->assertSame('1.08430', $quotes->get('EURUSD')->bid);
+            $check();
         } finally {
             $server->stop(0);
         }

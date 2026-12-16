@@ -49,6 +49,10 @@ and repeat the command. Run `docker compose start reverb` to restore live
 updates. The client resubscribes and rereads the account. Each run changes
 the local demo data.
 
+Reverb checks Redis for restart signals. During a Redis outage it can exit
+with status zero. Docker restarts it automatically unless you stopped it
+manually. The widget polls while the socket is unavailable.
+
 Enter an exact symbol such as `EURUSD` and press Enter. Clear the field to
 show all symbols. The count is for the current page, with `+` if another
 page exists. Automatic updates keep the selected page. Refresh returns to
@@ -578,7 +582,8 @@ lookup. A single request can require multiple lookups.
 
 The pricing tests use isolated keys in the real Redis cache database. Four
 independent PHP processes exercise simultaneous misses, overlapping batches
-and a failing upstream. A separate loopback test exercises the HTTP adapter.
+and a failing upstream. Loopback HTTP tests exercise a successful request,
+a timeout and an oversized stream without a declared length.
 Run the pricing tests with
 
 ```sh
@@ -636,8 +641,10 @@ writing test events to the demo group. Simulator tests capture the published
 records, check the event mix and profit calculations, and run short batches
 through the processor in the test database. PostgreSQL tests force transient errors
 and verify the retry sequence. The concurrency tests use a temporary schema
-and two independent PHP processes. Both writers must wait on the same account
-before the test releases the lock and reconciles the ledger. The
+and two independent PHP processes. The trade tests force both writers to
+wait on the same account before releasing the lock and reconciling the ledger.
+The [login race](tests/Feature/ApiConcurrencyTest.php) makes two requests
+compete for the last available slot and checks that only one token is issued. The
 [reconciliation tests](tests/Feature/TradeReconciliationTest.php) replay a
 mixed batch across two owners, check changed inputs under an existing UUID
 and retry a deferred close after a posting failure. To run just the trade tests, use

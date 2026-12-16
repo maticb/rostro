@@ -188,6 +188,34 @@ test('polls until subscribed, coalesces live bursts, resyncs and tears down', as
     assert.equal(element.textContent, '');
 });
 
+test('switching accounts during an outage polls only the new account until it reconnects', async t => {
+    const { tick, streams, find, requests, select } = mount(t, path => {
+        if (!path.includes('/positions')) return Response.json(account);
+        return Response.json(path.includes('/1/') ? page : { data: [], quotes: {} });
+    });
+    streams[0].status(true);
+    await tick(0);
+    assert.ok(find('tbody tr'));
+    streams[0].status(false);
+    select('2');
+    assert.ok(streams[0].signal.aborted);
+    assert.equal(find('tbody tr'), null);
+    await tick(0);
+    // A late subscription acknowledgement from the old socket must not stop polling.
+    streams[0].status(true);
+    streams[0].refresh();
+    assert.equal(find('.connection').textContent, 'Polling every 5s');
+    await tick(5000);
+    assert.equal(requests.length, 6);
+    streams[1].status(true);
+    await tick(1500);
+    await tick(5000);
+    assert.equal(requests.length, 8);
+    assert.ok(requests.slice(2).every(r => r.path.startsWith('/api/accounts/2')));
+    assert.equal(find('.connection').textContent, 'Live updates');
+    assert.match(find('.notice').textContent, /No open/);
+});
+
 test('ignores a previous account response even if the transport misses cancellation', async t => {
     const wait = Promise.withResolvers();
     const { tick, streams, find, select } = mount(t, path => {

@@ -47,7 +47,8 @@ services:
     reverb:
         <<: *php
         command: ["php", "artisan", "reverb:start"]
-        restart: on-failure
+        # A failed Redis restart-signal check can end Reverb with exit code zero.
+        restart: unless-stopped
         ports:
             - "127.0.0.1:${REVERB_PUBLIC_PORT:-8080}:8080"
         depends_on:
