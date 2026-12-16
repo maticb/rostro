@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\TradingAccount;
 use App\Services\Trades\TradeEventProcessor;
+use App\Services\Trades\TradeEventResult;
+use Database\Seeders\PerformanceDataset;
+use DomainException;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\Support\TradeEvents;
@@ -88,6 +91,65 @@ class TradeConcurrencyTest extends TestCase
                 ['symbol' => 'EURUSD', 'trade_count' => 1, 'total_volume' => '1.50000000', 'realised_profit' => '-12.34000001'],
             ]]);
         });
+    }
+
+    public function test_performance_seed_stops_when_the_bridge_commits_between_batches(): void
+    {
+        config(['database.connections.bridge' => [
+            ...config('database.connections.pgsql'), 'search_path' => $this->schema,
+        ]]);
+        $loaderPid = DB::scalar('SELECT pg_backend_pid()');
+        // The deterministic generator assigns ticket 10002 to this login in batch two.
+        $close = array_replace(TradeEvents::close(), ['login' => 9100124, 'position_id' => 10002]);
+        $betweenBatches = function (int $completed) use ($loaderPid, $close) {
+            $this->assertSame(10000, $completed);
+            DB::usingConnection('bridge', function () use ($loaderPid, $close) {
+                DB::statement("SET lock_timeout = '2s'");
+                $this->assertNotSame($loaderPid, DB::scalar('SELECT pg_backend_pid()'));
+                $this->assertBenchmarkCloses(10000);
+                $result = app(TradeEventProcessor::class)->process((string) $close['login'], json_encode($close, JSON_THROW_ON_ERROR));
+                $this->assertSame(TradeEventResult::Deferred, $result);
+            });
+        };
+
+        $this->assertThrows(
+            fn () => app(PerformanceDataset::class)->load(10002, $betweenBatches),
+            DomainException::class, 'Bridge events found',
+        );
+        $this->assertBenchmarkCloses(10000);
+        $this->assertDatabaseHas('pending_events', ['event_id' => $close['event_id'], 'position_id' => 10002]);
+        $this->assertDatabaseMissing('positions', ['position_id' => 10002]);
+    }
+
+    public function test_performance_seed_stops_after_session_loss_and_a_fresh_run_resumes(): void
+    {
+        // Reconnecting must select this test's schema again, without the old session lock.
+        config(['database.connections.pgsql.search_path' => $this->schema]);
+        $betweenBatches = function (int $completed) {
+            $this->assertSame(10000, $completed);
+            $loaderPid = DB::scalar('SELECT pg_backend_pid()');
+            DB::purge('pgsql');
+            $this->assertSame($this->schema, DB::scalar('SELECT current_schema()'));
+            $this->assertNotSame($loaderPid, DB::scalar('SELECT pg_backend_pid()'));
+        };
+
+        $this->assertThrows(
+            fn () => app(PerformanceDataset::class)->load(10002, $betweenBatches),
+            DomainException::class, 'loader session changed',
+        );
+        $this->assertBenchmarkCloses(10000);
+        $lastPosting = DB::table('ledger_entries')->max('id');
+
+        $this->artisan('performance:seed --count=10002')->assertSuccessful();
+        $this->assertBenchmarkCloses(10002);
+        $this->assertSame([10001, 10002], DB::table('ledger_entries')->where('id', '>', $lastPosting)
+            ->orderBy('position_id')->pluck('position_id')->all());
+    }
+
+    private function assertBenchmarkCloses(int $count): void
+    {
+        $this->assertSame($count, DB::table('positions')->whereNotNull('closed_at')->count());
+        $this->assertSame($count, DB::table('ledger_entries')->where('type', 'position.closed')->count());
     }
 
     private function race(array $first, array $second): array

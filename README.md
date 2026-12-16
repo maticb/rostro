@@ -151,6 +151,35 @@ up and choose dates covering the simulation's last two hours in UTC.
 See [response size by symbol count](docs/performance.md#response-size-by-symbol-count)
 for measurements and a repeatable test with up to 10,000 symbols.
 
+### Load a million closed positions
+
+This optional command creates **1,000 additional demo users and USD accounts**
+with synthetic 2025 trading history and matching ledger entries. It runs only
+in local and testing environments. Normal startup leaves these accounts out.
+Use a local database with space for the data, indexes and PostgreSQL logs.
+
+```sh
+docker compose exec app php artisan performance:seed --count=1000000
+```
+
+The count is the desired total. To resume an interrupted run, repeat the same
+command. A completed rerun verifies the data without posting trades again.
+You can start with `--count=10000` and later increase the target. All runs
+reserve the same 1,000 accounts. Decreasing the total is refused.
+
+The command prints the first busy account's API ID. To try it, use the
+[login example](#try-the-account-api) with `benchmark-9100001@example.test`
+and the local password `password`. Use the new token and ID from that login.
+
+```bash
+curl -fsS -H "Authorization: Bearer $token" \
+  "$api/accounts/$id/summary?from=2025-11-01&to=2025-11-30"
+```
+
+For a less active account, sign in as `benchmark-9100500@example.test`.
+See [benchmark data](docs/performance.md#benchmark-data) for the distribution,
+verification checks and storage measurements.
+
 ## Simulate trades
 
 After startup, run this in a second terminal. **Each run changes the demo
